@@ -9,18 +9,15 @@ Roundshot is inspired by early-modern hex wargames of the horse-and-musket
 era. It is **not affiliated with, endorsed by, or derived from the artwork
 or text of any published game**. If you enjoy this style of game, please
 support the original publishers — e.g. Hollandspiele's *Horse & Musket*
-series: <https://hollandspiele.com> (link placeholder; verify before
-publishing).
+series: <https://hollandspiele.com> 
 
 ## Included scenario
 
-Twenty-one scenarios ship under `data/scenarios/`, including our original
+our original
 test scenario **Kalisz, 29 October 1706** — Mardefelt's Swedish corps and
 its Polish-Lithuanian allies behind the Prosna against the
 Saxon-Russian-Sandomierz coalition. The engine is data-driven: add your own
 scenarios as text files under `data/scenarios/` (see `docs/DATA_FORMAT.md`).
-Several scenarios are deliberately unbalanced by side; side-swapped
-benchmarking is described in `docs/AI_RESULTS.md`.
 
 ## Build and run
 
