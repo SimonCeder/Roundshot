@@ -39,7 +39,12 @@ Other lookahead and tuning ideas were tested and rejected; see
 
 - **Opponents**: new Hard (`--a hard`) vs frozen legacy Hard
   (`--b oldhard`); both at the same nominal budget (`--budget-ms 250`).
-- **Scenarios**: all 21 scenarios under `data/scenarios/`.
+- **Scenarios**: 21 scenarios in the local test set used for the holdout:
+  the shipped Kalisz plus 20 scenarios from the original game, tested
+  locally only. Those 20 are **not** shipped in this repository
+  (`data/scenarios/` here contains Kalisz only), so the reproduce command
+  below runs Kalisz only in a fresh clone; the 1,260-game figures require
+  the local 21-scenario set.
 - **Seeds**: 30 seeds never used during development
   (`--seed-base 10000`..`10029`), both side assignments per seed and
   scenario: 21 x 30 x 2 = **1,260 games**.
@@ -176,3 +181,52 @@ The failed 6-inner-sample holdout is why the final configuration keeps the
 - **Default rules only.** Optional rules are off and are not covered.
 - **No hidden information.** The engine has no hidden state, so no
   imperfect-information claims are made.
+
+## Deadline stop and deeper continuation (2026-12-15)
+
+Provenance: paired seats/seeds vs frozen `oldhard` at the nominal 250 ms
+tier, 21 scenarios in a local test set (shipped Kalisz plus 20 original-game
+scenarios tested locally only, not shipped here), slow shared VM (wall times
+are inflated by thread contention; relative tails are the point).
+
+Tail profile: of 139 decisions over 400 ms in a 20-game profile of the five
+largest scenarios, 135 were ordinary activation decisions (not pending
+reactions), typically early turns with 200-415 legal commands; the rest were
+AmbushOffer/ChargeReaction. The explosion is nested pending-reaction
+resolution inside candidate simulations.
+
+Adopted (defaults, A/B knobs `rs.deadline`, `rs.deadlineFloorMs`,
+`rs.capPrelude`, `rs.correctedBlend`, `rs.reactionEval`, `rs.extraActs`):
+
+- **Deadline safety stop**: hard cap at the budget, at least 1 s (so the
+  nominal 250 ms bench tier is not truncated in normal play; a strict 250 ms
+  cap truncated the p95 and measured worse). Checks between candidates,
+  samples and reaction options; pending chains fall back to shallow
+  resolution past the cap. Tail at 250 ms tier: baseline max 11.0-13.7 s
+  across runs -> 1.2-1.5 s with the stop (mean ~80-93 ms, p95 ~400-483 ms).
+  At the 3000 ms UI budget (Kalisz+Neerwinden, 4 games, 1 thread): baseline
+  mean 250 / p95 1882 / max 4227 ms -> mean 237 / p95 1087 / max 3035 ms.
+  Determinism is lost only when the cap fires.
+- **CAP prelude in continuation simulation** (root and extra activation now
+  declare the CAP reduction they were priced with) and **winner's-curse
+  corrected scores in the continuation blend**. Together with the deadline:
+  fresh seeds 34000, 126 games, 0.492 [0.406, 0.578] vs baseline 0.504 on the
+  same seeds (paired diff -0.012, SE 0.048) - neutral within noise, kept as
+  correctness fixes.
+- **Evaluated defensive reactions in continuation rollouts** (one-sample
+  simulation per option for WithdrawOrStand/CloseCombatReaction/
+  ChargeReaction/AdvanceChoice/AmbushOffer instead of always Stand/option 0).
+  Screen seeds 32000, 84 games: 0.583 vs baseline 0.423. Fresh-seed
+  validation seeds 36000, 126 games: 0.480 [0.395, 0.567], VP +0.08 vs
+  baseline 0.448 [0.364, 0.535], VP -0.03 (paired diff +0.032, SE 0.049;
+  Kalisz 6 games 0.500 both, original 20: 0.479 vs 0.446). Positive but not
+  conclusive at this n; kept because it removes a systematic defensive blind
+  spot at no measured cost.
+
+Rejected: **extraActs 1 -> 2**. Screen 0.506 vs baseline 0.423, but fresh
+seeds 34000, 126 games: 0.460 vs baseline 0.504 (paired diff -0.044,
+SE 0.052), and the strict-250 ms combined variant lost its validation too
+(0.484 vs 0.563, seeds 33000). The cheap inner policy's second activation
+adds evaluator noise faster than information, and raises mean decision time
+by roughly a third. `rs.extraActs=2` remains available for re-testing with a
+stronger inner policy.

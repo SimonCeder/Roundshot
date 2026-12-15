@@ -2663,7 +2663,7 @@ public final class SelfTest {
 
     private static void shippedKaliszTests(Path dataDir) throws Exception {
         DataLoader.LoadedData shipped = DataLoader.loadAll(dataDir);
-        checkEq(21, shipped.scenarios().size(), "shipped: 21 scenarios");
+        checkEq(1, shipped.scenarios().size(), "shipped: 1 scenario (Kalisz)");
         ScenarioDef kalisz = shipped.scenarios().get(0);
         check(!kalisz.provisional(), "Kalisz is provisional false");
         checkEq(1, kalisz.baggage().size(), "Kalisz: one baggage train");
@@ -3102,7 +3102,7 @@ public final class SelfTest {
 
         // ---- shipped scenario validates clean
         DataLoader.LoadedData shipped = DataLoader.loadAll(dataDir);
-        checkEq(21, shipped.scenarios().size(), "shipped: 21 scenarios");
+        checkEq(1, shipped.scenarios().size(), "shipped: 1 scenario (Kalisz)");
         check(shipped.scenarios().stream().noneMatch(ScenarioDef::provisional),
                 "shipped: no scenario is provisional");
         DataLoader.ValidationReport report = DataLoader.validate(dataDir);

@@ -70,7 +70,7 @@ public final class AiSelfTest {
                     "COALITION", WinModel.Archetype.ATTACKER));
 
     private static void testClassification(DataLoader.LoadedData data) {
-        check(data.scenarios().size() == 21, "21 scenarios loaded");
+        check(data.scenarios().size() == 1, "1 scenario loaded (Kalisz)");
         for (ScenarioDef scenario : data.scenarios()) {
             Engine engine = new Engine(scenario, data.charts(), new SeededRng(7));
             GameState state = engine.state();

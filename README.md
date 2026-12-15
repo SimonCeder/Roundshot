@@ -13,8 +13,8 @@ series: <https://hollandspiele.com>
 
 ## Included scenario
 
-our original
-test scenario **Kalisz, 29 October 1706** — Mardefelt's Swedish corps and
+One original
+test scenario ships with the engine: **Kalisz, 29 October 1706** — Mardefelt's Swedish corps and
 its Polish-Lithuanian allies behind the Prosna against the
 Saxon-Russian-Sandomierz coalition. The engine is data-driven: add your own
 scenarios as text files under `data/scenarios/` (see `docs/DATA_FORMAT.md`).
