@@ -40,6 +40,39 @@ public final class SearchTactician {
     private final boolean historicalPlan;
     private Command pendingReducedAction;
 
+    // A/B knobs (system properties; defaults are the validated behaviour,
+    // see docs/AI_RESULTS.md 2026-12-15): rs.deadline, rs.deadlineFloorMs,
+    // rs.extraActs, rs.capPrelude, rs.correctedBlend, rs.reactionEval.
+    static boolean cfg(String name, boolean def) {
+        String v = System.getProperty(name);
+        return v == null ? def : v.equals("1") || v.equalsIgnoreCase("true");
+    }
+    static int cfgInt(String name, int def) {
+        String v = System.getProperty(name);
+        if (v == null) return def;
+        try { return Integer.parseInt(v); } catch (NumberFormatException e) { return def; }
+    }
+    private long deadlineNanos;
+    private boolean pastDeadline() {
+        return deadlineNanos != 0 && System.nanoTime() > deadlineNanos;
+    }
+    /** Arms the safety deadline for reaction/seize decisions too. */
+    public void startDeadline(long budgetMillis) {
+        if (cfg("rs.deadline", true)) {
+            deadlineNanos = System.nanoTime()
+                    + Math.max(Math.max(30, budgetMillis), cfgInt("rs.deadlineFloorMs", 1000)) * 1_000_000L;
+        }
+    }
+    public void clearDeadline() { deadlineNanos = 0; }
+    private long deadlineEpochMillis() {
+        return deadlineNanos == 0 ? Long.MAX_VALUE
+                : System.currentTimeMillis()
+                        + Math.max(0, (deadlineNanos - System.nanoTime()) / 1_000_000);
+    }
+
+    /** Drops a remembered CAP-reduction follow-through (undo/load/new state). */
+    public void clearPendingReducedAction() { pendingReducedAction = null; }
+
     private double eval(GameState state, Side side, Plan plan) {
         return Evaluator.evaluate(state, side, plan, weights);
     }
@@ -93,25 +126,46 @@ public final class SearchTactician {
             pendingReducedAction = null;
             if (legal.contains(intended)) return intended;
         }
+        long previousDeadline = deadlineNanos;
+        if (cfg("rs.deadline", true)) {
+            // Safety stop only: deterministic work tiers normally finish
+            // far inside the budget; the cap (budget, at least 1 s so the
+            // nominal 250 ms bench tier is not truncated in normal play)
+            // cuts the rare tail of nested reaction chains. Determinism
+            // is lost only when the cap actually fires.
+            deadlineNanos = System.nanoTime()
+                    + Math.max(Math.max(30, budgetMillis), cfgInt("rs.deadlineFloorMs", 1000)) * 1_000_000L;
+        }
+        try {
         int greedySamples = budgetMillis >= 1500 ? 28 : budgetMillis >= 600 ? 24 : 20;
         int greedyCap = budgetMillis >= 1500 ? 46 : budgetMillis >= 600 ? 44 : 40;
         List<Scored> scored = scoreAll(state, legal, side, plan,
-                greedySamples, greedyCap, Long.MAX_VALUE);
+                greedySamples, greedyCap, deadlineEpochMillis());
         if (scored.isEmpty()) return legal.get(0);
         // 1) Winner's-curse correction: re-rank the top finalists on a fresh
         //    independent sample batch.
-        Command best = chooseByReevaluation(state, legal, side, plan, scored);
+        Map<Command, Double> corrected = reevaluate(state, legal, side, plan, scored);
+        Command best = scored.get(0).candidate().command();
+        double bestCorrected = -1e18;
+        for (Map.Entry<Command, Double> e : corrected.entrySet()) {
+            if (e.getValue() > bestCorrected) {
+                bestCorrected = e.getValue(); best = e.getKey();
+            }
+        }
         // 2) Blend an end-of-own-turn continuation value for the top roots.
-        if (legal.size() > 2 && state.capAvailable() > 0) {
-            Map<Command, Double> follow = followTurnValues(state, side, plan, scored,
-                    4, 4, 2, 8, 1);
+        if (legal.size() > 2 && state.capAvailable() > 0 && !pastDeadline()) {
+            Map<Command, Double> follow = followTurnValues(state, legal, side, plan, scored,
+                    4, 4, 2, 8, cfgInt("rs.extraActs", 1));
             if (!follow.isEmpty()) {
                 double fMean = follow.values().stream()
                         .mapToDouble(Double::doubleValue).average().orElse(0.0);
                 double bestScore = -1e18;
                 for (Scored sc : scored) {
                     Double f = follow.get(sc.candidate().command());
-                    double v = sc.score() + (f == null ? 0.0 : 0.3 * (f - fMean));
+                    double base = cfg("rs.correctedBlend", true)
+                            ? corrected.getOrDefault(sc.candidate().command(), sc.score())
+                            : sc.score();
+                    double v = base + (f == null ? 0.0 : 0.3 * (f - fMean));
                     if (v > bestScore) { bestScore = v; best = sc.candidate().command(); }
                 }
             }
@@ -130,6 +184,9 @@ public final class SearchTactician {
             }
         }
         return best;
+        } finally {
+            deadlineNanos = previousDeadline;
+        }
     }
 
     private static int unitIdOf(Command c) {
@@ -155,6 +212,35 @@ public final class SearchTactician {
         return roots;
     }
 
+    private boolean evaluatingReaction;
+
+    /** One-sample evaluated choice among defensive reaction options. */
+    private int evaluateReactionOptions(Engine engine, PendingDecision p,
+                                        Plan plan, long seed) {
+        Side decider = p.decidingSide();
+        Plan dp = decider.equals(plan.side()) ? plan : planFor(engine.state(), decider);
+        int best = 0;
+        double bestScore = -1e18;
+        evaluatingReaction = true;
+        try {
+            for (int option = 0; option < p.options().size(); option++) {
+                GameState copy = engine.state().copyForSimulation();
+                Engine sim = new Engine(copy, new SeededRng(seed + option * 7919L));
+                try {
+                    sim.submit(new Command.ResolveDecision(option));
+                } catch (RuntimeException e) {
+                    continue;
+                }
+                resolvePendingHeuristic(sim, decider, plan, seed + 7, 2);
+                double score = eval(sim.state(), decider, dp);
+                if (score > bestScore) { bestScore = score; best = option; }
+            }
+        } finally {
+            evaluatingReaction = false;
+        }
+        return best;
+    }
+
     /** Cheap reaction policy for continuation rollouts (no recursive search). */
     private void resolvePendingHeuristic(Engine engine, Side perspective, Plan plan,
                                          long seed, int salt) {
@@ -163,7 +249,14 @@ public final class SearchTactician {
             PendingDecision p = engine.state().pending();
             int options = p.options().size();
             int choice = 0;
-            if (options > 1) {
+            if (options > 1 && cfg("rs.reactionEval", true) && !evaluatingReaction
+                    && (p instanceof PendingDecision.WithdrawOrStand
+                        || p instanceof PendingDecision.CloseCombatReaction
+                        || p instanceof PendingDecision.ChargeReaction
+                        || p instanceof PendingDecision.AdvanceChoice
+                        || p instanceof PendingDecision.AmbushOffer)) {
+                choice = evaluateReactionOptions(engine, p, plan, seed + guard * 31L);
+            } else if (options > 1) {
                 if (p instanceof PendingDecision.WithdrawOrStand) {
                     choice = 1;
                 } else if (p instanceof PendingDecision.HitAllocationTie tie) {
@@ -207,10 +300,14 @@ public final class SearchTactician {
      * candidates. Re-score the top few with a fresh independent batch of
      * common random numbers and pick the best of that unbiased comparison.
      */
-    private Command chooseByReevaluation(GameState state, List<Command> legal,
+    private Map<Command, Double> reevaluate(GameState state, List<Command> legal,
                                          Side side, Plan plan, List<Scored> scored) {
+        Map<Command, Double> out = new HashMap<>();
         int k = Math.min(3, scored.size());
-        if (k <= 1) return scored.get(0).candidate().command();
+        if (k <= 1) {
+            if (k == 1) out.put(scored.get(0).candidate().command(), scored.get(0).score());
+            return out;
+        }
         Set<Integer> reducible = new HashSet<>();
         for (Command c : legal) {
             if (c instanceof Command.UseCapReduction u) reducible.add(u.unitId());
@@ -219,9 +316,8 @@ public final class SearchTactician {
         int samples = 20;
         long[] seeds = sampleSeeds(samples);
         double varianceK = varianceCoefficient(plan);
-        Command best = scored.get(0).candidate().command();
-        double bestScore = -1e18;
         for (int i = 0; i < k; i++) {
+            if (pastDeadline() && !out.isEmpty()) break;
             Candidate c = scored.get(i).candidate();
             Command prelude = preludeFor(c, reducible);
             Candidate priced = priced(c, prelude);
@@ -231,9 +327,9 @@ public final class SearchTactician {
             double sd = stdDev(evals, mean);
             double score = (mean - baseEval) - plan.lambda() * priced.capCost()
                     + varianceK * sd + 0.0005 * priced.prescore();
-            if (score > bestScore) { bestScore = score; best = c.command(); }
+            out.put(c.command(), score);
         }
-        return best;
+        return out;
     }
 
     /** Compares two candidate commands with fresh common-random samples. */
@@ -273,22 +369,32 @@ public final class SearchTactician {
      * evaluate at the consistent opponent-turn boundary. CAP actually spent
      * on our turn is priced at lambda; unused CAP has no terminal value.
      */
-    private Map<Command, Double> followTurnValues(GameState state, Side side, Plan plan,
+    private Map<Command, Double> followTurnValues(GameState state, List<Command> legal,
+                                                  Side side, Plan plan,
                                                   List<Scored> greedy, int rootCount,
                                                   int samples, int innerSamples,
                                                   int innerCap, int extraActs) {
         List<Scored> roots = selectRoots(greedy, rootCount);
+        Set<Integer> rootReducible = new HashSet<>();
+        for (Command c : legal) {
+            if (c instanceof Command.UseCapReduction u) rootReducible.add(u.unitId());
+        }
         long seedBase = rng.state() ^ (state.turn() * 0x9E3779B97F4A7C15L);
         double[] sums = new double[roots.size()];
         int[] counts = new int[roots.size()];
         for (int s = 0; s < samples; s++) {
             long seed = seedBase + s * 104729L;
             for (int r = 0; r < roots.size(); r++) {
+                if (pastDeadline() && counts[r] > 0) continue;
                 Scored sc = roots.get(r);
                 GameState copy = state.copyForSimulation();
                 Engine engine = new Engine(copy, new SeededRng(seed));
                 int capStart = engine.state().capAvailable();
                 try {
+                    if (cfg("rs.capPrelude", true)) {
+                        Command prelude = preludeFor(sc.candidate(), rootReducible);
+                        if (prelude != null) engine.submit(prelude);
+                    }
                     engine.submit(sc.candidate().command());
                 } catch (RuntimeException e) {
                     continue;
@@ -298,14 +404,25 @@ public final class SearchTactician {
                         && engine.state().phase() == GameState.Phase.ACTIVATION
                         && engine.state().activeSide().equals(side)
                         && engine.state().capAvailable() > 0; e++) {
-                    List<Command> legal = engine.legalCommands();
-                    if (legal.isEmpty()) break;
-                    List<Scored> follow = scoreAll(engine.state(), legal, side, plan,
-                            innerSamples, innerCap, Long.MAX_VALUE,
+                    List<Command> legalNow = engine.legalCommands();
+                    if (legalNow.isEmpty()) break;
+                    List<Scored> follow = scoreAll(engine.state(), legalNow, side, plan,
+                            innerSamples, innerCap, deadlineEpochMillis(),
                             new SeededRng(seed ^ ((e + 1) * 0x2545F4914F6CDD1DL)));
                     if (follow.isEmpty()) break;
                     Command next = follow.get(0).candidate().command();
                     try {
+                        if (cfg("rs.capPrelude", true)) {
+                            Set<Integer> reducible = new HashSet<>();
+                            for (Command c : legalNow) {
+                                if (c instanceof Command.UseCapReduction u) {
+                                    reducible.add(u.unitId());
+                                }
+                            }
+                            Command prelude = preludeFor(
+                                    follow.get(0).candidate(), reducible);
+                            if (prelude != null) engine.submit(prelude);
+                        }
                         engine.submit(next);
                     } catch (RuntimeException ex) {
                         break;
@@ -471,6 +588,13 @@ public final class SearchTactician {
                            Side side, Plan plan, long[] seeds, int depth) {
         double[] evals = new double[seeds.length];
         for (int i = 0; i < seeds.length; i++) {
+            if (i > 0 && pastDeadline()) {
+                double m = 0;
+                for (int j = 0; j < i; j++) m += evals[j];
+                m /= i;
+                for (int j = i; j < seeds.length; j++) evals[j] = m;
+                break;
+            }
             GameState copy = state.copyForSimulation();
             Engine engine = new Engine(copy, new SeededRng(seeds[i]));
             try {
@@ -491,7 +615,7 @@ public final class SearchTactician {
                                     long seed, int depth) {
         int guard = 0;
         while (engine.state().pending() != null && guard++ < 16) {
-            if (depth >= 3) {
+            if (depth >= 3 || pastDeadline()) {
                 resolvePendingShallow(engine, perspective, plan, seed + guard * 53L);
                 continue;
             }
@@ -572,6 +696,7 @@ public final class SearchTactician {
         int best = 0;
         double bestScore = -1e18;
         for (int option = 0; option < options; option++) {
+            if (option > 0 && pastDeadline()) break;
             double[] evals = simulateEvals(state,
                     new Command.ResolveDecision(option), decider, plan, seeds, depth);
             double mean = mean(evals);

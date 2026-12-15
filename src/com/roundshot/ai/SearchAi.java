@@ -61,12 +61,19 @@ public final class SearchAi implements AiPlayer {
     public boolean historicalPlan() { return historicalPlan; }
     public PhaseTracker phaseTracker() { return phaseTracker; }
 
+    /** Forgets any pending CAP-reduction follow-through after undo/load. */
+    public void clearPendingReducedAction() {
+        tactician.clearPendingReducedAction();
+    }
+
     @Override
     public Command choose(GameState state, List<Command> legal, long budgetMillis) {
         if (legal.isEmpty()) throw new IllegalStateException("No legal commands");
         if (legal.size() == 1) return legal.get(0);
         Plan plan = plan(state);
+        long profileT0 = System.nanoTime();
         Command choice;
+        tactician.startDeadline(budgetMillis);
         if (state.pending() != null) {
             int samples = budgetMillis >= 1500 ? 24 : budgetMillis >= 600 ? 12 : 9;
             int option = tactician.chooseReactionOption(state, side, plan,
@@ -82,6 +89,20 @@ public final class SearchAi implements AiPlayer {
             long deadline = System.currentTimeMillis() + Math.max(30, budgetMillis);
             choice = tactician.chooseGreedy(state, legal, side, plan, deadline);
         }
+        if (System.getProperty("rs.profile") != null) {
+            long ms = (System.nanoTime() - profileT0) / 1_000_000;
+            if (ms >= 400) {
+                System.err.printf("SLOW %d ms budget=%d scenario=%s turn=%d phase=%s "
+                                + "pending=%s legal=%d cap=%d choice=%s%n",
+                        ms, budgetMillis, state.scenario().name(), state.turn(),
+                        state.phase(),
+                        state.pending() == null ? "-"
+                                : state.pending().getClass().getSimpleName(),
+                        legal.size(), state.capAvailable(),
+                        choice.getClass().getSimpleName());
+            }
+        }
+        tactician.clearDeadline();
         // Contract: return a member of legal. Fall back defensively.
         if (!legal.contains(choice)) {
             for (Command c : legal) {

@@ -1,0 +1,24 @@
+# Build output
+out/
+*.class
+
+# Clean-room source sheets (large; sliced output is tracked instead)
+graphics-src/
+
+# Editor / OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+*~
+*.swp
+*.swo
+.idea/
+*.iml
+.vscode/
+.project
+.classpath
+.settings/
+
+# Python tooling
+__pycache__/
+*.pyc

@@ -548,6 +548,11 @@ final class GameController {
                 }
             }
         }
+        // A remembered CAP-reduction follow-through belongs to the state
+        // it was declared in; never let it fire after undo/redo.
+        for (AiPlayer player : aiPlayers) {
+            if (player instanceof SearchAi sa) sa.clearPendingReducedAction();
+        }
         clearActionSelection();
     }
 
@@ -1689,6 +1694,9 @@ final class GameController {
         this.optionalRules = replay.optionalRules;
         this.aiPlayers = replay.aiPlayers;
         for (int i = 0; i < 2; i++) {
+            if (aiPlayers[i] instanceof SearchAi sa) {
+                sa.clearPendingReducedAction();
+            }
             PhaseTracker tracker = phaseTrackerOf(aiPlayers[i]);
             if (tracker != null && loadPhaseStates[i] != null) {
                 tracker.importState(loadPhaseStates[i]);
