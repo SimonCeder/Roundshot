@@ -47,11 +47,11 @@ is still removed. Output is trimmed/padded, quantized to 256 colours
 
 | Output | Contents | Size each |
 |---|---|---|
-| `assets/cleanroom/units/unit_<CODE>.png` | 13 icons (LI EL HL MI IR SK NT DR CV HU AR SA BAGGAGE) | 256x256 px |
+| `assets/cleanroom/units/unit_<CODE>.png` | 9 icons (LI EL GR SK DR CV HU AR BAGGAGE; existing MI art files serve GR via loader fallback) | 256x256 px |
 | `assets/cleanroom/leaders/leader_<name>.png` | 71 named portraits + `leader_generic_<0-4>.png` | 256x256 px |
 | `assets/cleanroom/units/large/`, `leaders/large/` | full-scale trimmed icons/portraits for the sidebar | native cell size |
 | `assets/cleanroom/terrain/terrain_<name>.png` | 25 hex tiles, hex-masked, opaque edge-to-edge | 346x400 px |
-| `assets/cleanroom/units/vol1/<nation>/<CODE>.png` | detailed uniform figure per nation x type (12 per nation, no baggage), sliced from a 4x3 matrix sheet | common crop, at most 1024 px |
+| `assets/cleanroom/units/vol1/<nation>/<CODE>.png` | detailed uniform figure per nation x type (8 per nation, no baggage), sliced from a 4x3 matrix sheet | common crop, at most 1024 px |
 
 Measured: **203 images, 3.7 MiB** (board sprites plus large sidebar
 copies). Leader mapping is complete: all 71
@@ -78,12 +78,13 @@ UI rules: unit icons on a nationality-colour disc with type + MP + VP
 strip; leader portraits with side-colour border and name/rating strip;
 terrain under everything with coordinates centred at the hex bottom.
 Nation figures: `python3 tools/slice_cleanroom.py figures <sheet.png>
---nation <nation>` slices a 4-column x 3-row matrix (cells `LI EL HL
-MI / IR SK NT DR / CV HU AR SA`) into `LI.png` ... `SA.png` under
+--nation <nation>` slices a 4-column x 3-row matrix (third cell retired
+and skipped; the rest `LI EL - GR / - SK - DR / CV HU AR -`, retired cells skipped) into
+`LI.png` ... `AR.png` under
 `assets/cleanroom/units/vol1/<nation>/`, where `<nation>` is the
 lowercase nationality token (`sweden`, `zaporizhian_host`, ...;
 `--volume` changes the volume level, `--out` the directory outright).
-All twelve cells share one crop box (union of the artwork boxes), so
+All cells share one crop box (union of the artwork boxes), so
 relative scale and baseline are preserved. Selecting a unit shows, in
 order: `units/vol1/<nation>/<CODE>.png`, a generic `units/<CODE>.png`,
 the symbolic icon's `.large` slice, the board icon, else no portrait.
@@ -169,3 +170,9 @@ cells with an opaque white outline + translucent glow, figures haloed,
 light-grey grid lines on units/leaders) — terrain tiles still come out
 opaque edge-to-edge with 0% near-white edge pixels, and the grid inset
 measures 2 px on the gridded sheets and 0 on grid-free ones.
+
+Green infantry (GR) art: the binary icon/figure files still carry the old
+MI name (`unit_MI.png`, `large/unit_MI.png`, per-nation `MI.png`). The
+loader tries GR files first and falls back to MI, and
+`cleanroom.properties` maps `unit.GR` to the MI icon, so nothing needs
+renaming; newly sliced sheets write GR directly.

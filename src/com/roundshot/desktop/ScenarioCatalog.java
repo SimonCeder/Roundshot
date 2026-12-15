@@ -14,8 +14,7 @@ import java.util.Map;
  * scenario data ({@code date}/{@code subtitle}/{@code background}
  * directives in {@code data/scenarios/*.scenario}, see
  * docs/DATA_FORMAT.md); the date is the chronological sort key. Only the
- * difficulty tier remains desktop-side. The chart category (Small Battles / Battles / Grand
- * Battles) comes from {@link ScenarioDef#chart()}.
+ * difficulty tier remains desktop-side.
  *
  * <p>A scenario without a date still works: it lists with an unknown
  * date and sorts after dated scenarios (the validator warns).

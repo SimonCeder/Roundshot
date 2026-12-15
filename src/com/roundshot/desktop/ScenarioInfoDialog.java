@@ -82,8 +82,7 @@ final class ScenarioInfoDialog {
                 .append(" — ").append(ScenarioCatalog.dateText(scenario));
         String tier = ScenarioCatalog.tierText(scenario);
         if (!tier.isEmpty()) sb.append(" · ").append(tier);
-        sb.append(" · ").append(InfoText.chartName(scenario.chart())).append(" chart")
-                .append(" · ").append(scenario.turns()).append(" game turns")
+        sb.append(" · ").append(scenario.turns()).append(" game turns")
                 .append(" · ").append(InfoText.sideName(scenario.firstSide())).append(" first\n");
         sb.append("Now: turn ").append(state.turn()).append('/').append(scenario.turns())
                 .append(", ").append(InfoText.sideName(state.activeSide())).append(" to act, ")
@@ -100,16 +99,6 @@ final class ScenarioInfoDialog {
                 sb.append(InfoText.sideName(scenario.sides().get(i))).append(' ')
                         .append(InfoText.signed(handicaps[i]));
             }
-        }
-
-        sb.append("\nOPTIONAL RULES: ")
-                .append(state.optionalRules().any()
-                        ? state.optionalRules().describe()
-                        : "none (core rules only)");
-        if (state.optionalRules().nationalityRules()) {
-            sb.append(" (Formation/Facing rules are not implemented; "
-                    + "Spanish Limited Formation is inert, French Limited "
-                    + "Formation only reduces charging Horsemen by 1 die.)");
         }
         if (scenario.subtitle() != null) {
             sb.append("\n\n").append(scenario.subtitle());

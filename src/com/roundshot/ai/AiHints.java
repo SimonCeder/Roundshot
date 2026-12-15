@@ -42,12 +42,12 @@ import java.util.stream.Stream;
  * on/off; with the toggle off only the plain (free-play) hints above
  * apply. Syntax:
  * <pre>
- * side SWEDEN phase 1 name redoubts until-hex-cleared G5 deadline-turn 5 max-loss-vp 2.5
- * side SWEDEN phase 1 main-effort-hexes G5
- * side SWEDEN phase 1 aggression 1.35
- * side SWEDEN phase 2 name deploy key-hexes H8
- * side SWEDEN phase 2 avoid-hexes I8 J8 K8
- * side SWEDEN phase fallback name consolidate aggression 0.9
+ * side RED phase 1 name redoubts until-hex-cleared G5 deadline-turn 5 max-loss-vp 2.5
+ * side RED phase 1 main-effort-hexes G5
+ * side RED phase 1 aggression 1.35
+ * side RED phase 2 name deploy key-hexes H8
+ * side RED phase 2 avoid-hexes I8 J8 K8
+ * side RED phase fallback name consolidate aggression 0.9
  * </pre>
  * Exit conditions, evaluated by {@link PhaseTracker} in this order:
  * <ul>

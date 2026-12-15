@@ -178,7 +178,7 @@ The failed 6-inner-sample holdout is why the final configuration keeps the
   600 ms and 1500 ms+, but the formal holdout covers the 250 ms tier.
   Legacy Hard cannot practically be run at its 3 s UI default across a
   thousand games.
-- **Default rules only.** Optional rules are off and are not covered.
+- **Core rules only.** No per-game rule toggles exist; scenario traits beyond those in the tested scenarios are not covered.
 - **No hidden information.** The engine has no hidden state, so no
   imperfect-information claims are made.
 

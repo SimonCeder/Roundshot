@@ -2,7 +2,6 @@ package com.roundshot.desktop;
 
 import com.roundshot.core.BaggageTrain;
 import com.roundshot.core.ChartData;
-import com.roundshot.core.ChartKind;
 import com.roundshot.core.CombatKind;
 import com.roundshot.core.Engine;
 import com.roundshot.core.GameState;
@@ -31,8 +30,9 @@ import java.util.TreeMap;
  * correction in {@code data/charts/} shows up here automatically.
  *
  * <p>The one deliberate mirror of engine logic is the attacker-side dice
- * count in {@link #firepower}: chart dice, the reduced-MP adjustment
- * (Highlander exempt), Elite +1 at range 1 / Defensive / Close, SSR
+ * count in {@link #firepower}: chart dice (CHART_ROW traits included),
+ * the reduced-MP adjustment,
+ * Elite +1 at range 1 / Defensive / Close, SSR
  * dice deltas and DRM scoped to this unit, the blue-cell cap and the
  * zero floor — the same attacker-side steps as
  * {@code Engine.previewCombat}, but without a target hex, so terrain
@@ -63,7 +63,7 @@ final class InfoText {
             StringBuilder sb = new StringBuilder("<html><b>").append(label).append("</b>");
             if (!possible) {
                 sb.append(notes.isEmpty()
-                        ? ": blank battle-chart cell — this unit cannot perform this combat."
+                        ? ": blank battle-table cell — this unit cannot perform this combat."
                         : ": " + String.join("; ", notes));
             } else {
                 sb.append(": ").append(dice).append(" dice, each hits on a modified roll of ")
@@ -94,8 +94,8 @@ final class InfoText {
     }
 
     /**
-     * Firepower of {@code unit} in every combat column of the scenario's
-     * battle chart, at the unit's current MP and in its current hex
+     * Firepower of {@code unit} in every combat column of the battle
+     * table, at the unit's current MP and in its current hex
      * (for FROM_TERRAIN SSR conditions).
      */
     static List<FirepowerRow> firepower(GameState state, Unit unit) {
@@ -105,14 +105,25 @@ final class InfoText {
     }
 
     private static FirepowerRow firepowerRow(GameState state, Unit unit, CombatKind kind) {
-        ChartKind chart = state.scenario().chart();
-        ChartData.BattleCell cell = state.charts().battleCellOrNull(chart, unit.type(), kind);
+        List<AppliedSsr> applied = appliedSsrs(state, unit);
+        // CHART_ROW scenario traits, mirroring Engine.previewCombat: the
+        // last matching trait supplies the battle-table row for this kind.
+        UnitType cellType = unit.type();
+        String chartRowTrait = null;
+        for (AppliedSsr a : applied) {
+            if (a.def().effectCode().equals("CHART_ROW")
+                    && ssrScopeApplies(a, a.def().param(0), unit)
+                    && ChartData.SsrDef.kindsMatch(a.def().param(2), kind)) {
+                cellType = UnitType.fromCode(a.def().param(1));
+                chartRowTrait = prettySsrName(a.def().name());
+            }
+        }
+        ChartData.BattleCell cell = state.charts().battleCellOrNull(cellType, kind);
         String label = combatLabel(kind);
         if (cell == null || cell.threshold() == null || cell.dice() == null) {
             return new FirepowerRow(kind, label, false, 0, 0, 0, false, List.of());
         }
         // NO_FIRE SSR (e.g. Superior Charging Cavalry): fire columns impossible.
-        List<AppliedSsr> applied = appliedSsrs(state, unit);
         if (kind.isFire()) {
             for (AppliedSsr a : applied) {
                 if (a.def().effectCode().equals("NO_FIRE")
@@ -123,15 +134,18 @@ final class InfoText {
             }
         }
         List<String> notes = new ArrayList<>();
-        notes.add("Chart " + chartName(chart) + ", " + unit.type().code()
+        notes.add("Battle table, " + cellType.code()
                 + ": " + cell.dice() + " dice, threshold " + cell.threshold()
                 + (cell.maxDice() != null ? ", blue cell (max " + cell.maxDice() + " dice)" : "")
                 + ".");
+        if (chartRowTrait != null && cellType != unit.type()) {
+            notes.add(chartRowTrait + ": " + unit.type().code() + " uses the "
+                    + cellType.code() + " battle-table row here.");
+        }
         int dice = cell.dice();
         // Reduced-MP adjustment (Engine.previewCombat): MP 1, or Infantry
-        // at MP 2, rolls at most 2 dice; Highlanders are exempt.
-        if (unit.type() != UnitType.HL
-                && (unit.mp() == 1 || (unit.unitClass() == UnitClass.INFANTRY && unit.mp() == 2))) {
+        // at MP 2, rolls at most 2 dice.
+        if (unit.mp() == 1 || (unit.unitClass() == UnitClass.INFANTRY && unit.mp() == 2)) {
             int reduced = Math.min(dice, 2);
             if (reduced != dice) {
                 notes.add("Reduced MP (" + unit.mp() + " MP): " + signed(reduced - dice) + " dice.");
@@ -167,7 +181,7 @@ final class InfoText {
         }
         boolean blueCap = cell.maxDice() != null && dice > cell.maxDice();
         if (blueCap) {
-            notes.add("Blue chart cell caps the pool at " + cell.maxDice() + " dice.");
+            notes.add("Blue battle-table cell caps the pool at " + cell.maxDice() + " dice.");
             dice = cell.maxDice();
         }
         if (dice < 0) dice = 0;
@@ -175,8 +189,8 @@ final class InfoText {
             notes.add("Defensive Fire uses this R1 column.");
         }
         if (kind == CombatKind.CHARGE) {
-            Integer range = state.charts().chargeRangeOrNull(chart, unit.type());
-            if (range != null) notes.add("Charge range " + range + " hex(es) on this chart.");
+            Integer range = state.charts().chargeRangeOrNull(unit.type());
+            if (range != null) notes.add("Charge range " + range + " hex(es).");
             if (unit.unitClass() == UnitClass.HORSEMEN) {
                 notes.add("Horsemen charging into Clear terrain: +1 DRM"
                         + " (not counted above; target-dependent, and suppressed"
@@ -222,7 +236,7 @@ final class InfoText {
         return ChartData.SsrDef.scopeMatches(scopeToken, unit.type());
     }
 
-    /** MP_AT_LEAST / FROM_TERRAIN conditions (target terrain unknown here). */
+    /** MP_AT_LEAST / FROM_TERRAIN / ATTACKER conditions (target terrain unknown here). */
     private static boolean conditionsMet(AppliedSsr effect, Unit unit, TerrainType ownTerrain) {
         ChartData.SsrDef def = effect.def();
         for (int i = 3; i < def.params().size(); i++) {
@@ -233,6 +247,9 @@ final class InfoText {
                 if (!terrainConditionMet(effect, cond.substring("FROM_TERRAIN=".length()), ownTerrain)) {
                     return false;
                 }
+            } else if (cond.startsWith("ATTACKER=")) {
+                if (!ChartData.SsrDef.scopeMatches(
+                        cond.substring("ATTACKER=".length()), unit.type())) return false;
             }
             // TARGET_TERRAIN= cannot be judged without a target; the armed
             // preview applies it. No attacker-side DICE_DELTA uses it today.
@@ -281,6 +298,21 @@ final class InfoText {
             case "MOVE_CAP_COST" -> "Move costs " + p.get(0) + " CAP for " + scopeText(p.get(1));
             case "RETREAT_DESTROYS" -> scopeText(p.get(0))
                     + " forced to Retreat is destroyed instead (still rolls Defensive Fire)";
+            case "WITHDRAW_DRM" -> signed(def.intParam(0))
+                    + " DRM on withdrawal morale checks for " + scopeText(p.get(1));
+            case "CAP_COST_AT_MOST" -> actionText(p.get(0)) + " costs at most "
+                    + p.get(1) + " CAP for " + scopeText(p.get(2));
+            case "TENACITY" -> scopeText(p.get(0))
+                    + " that would be eliminated rolls a D6; on a 1 it remains at 1 MP";
+            case "CHART_ROW" -> scopeText(p.get(0)) + " uses the " + p.get(1)
+                    + " battle-table row in " + kindsText(p.get(2));
+            case "AUTO_RETREAT_FROM_INFANTRY_CLOSE" -> scopeText(p.get(0))
+                    + " automatically retreats when targeted by Infantry Close Combat";
+            case "UNWIELDY_CHARGE" -> scopeText(p.get(0))
+                    + " morale-checks when charging; failure inflicts 1 hit";
+            case "HIT_PER_DEFENDER_MORALE_PASS" -> scopeText(p.get(0))
+                    + " in Close Combat/Charge: 1 automatic hit on the attacker"
+                    + " for each defender morale check passed";
             default -> def.effectCode() + " " + String.join(" ", p);
         };
     }
@@ -295,6 +327,8 @@ final class InfoText {
                 parts.add("firing from " + terrainListText(cond.substring("FROM_TERRAIN=".length())));
             } else if (cond.startsWith("TARGET_TERRAIN=")) {
                 parts.add("target in " + terrainListText(cond.substring("TARGET_TERRAIN=".length())));
+            } else if (cond.startsWith("ATTACKER=")) {
+                parts.add("attacker: " + scopeText(cond.substring("ATTACKER=".length())));
             } else {
                 parts.add(cond);
             }
@@ -307,7 +341,7 @@ final class InfoText {
         for (String token : scope.split(",")) {
             parts.add(switch (token) {
                 case "ALL" -> "all units";
-                case "INFANTRY" -> "Infantry (LI/EL)";
+                case "INFANTRY" -> "Infantry (LI/EL/GR)";
                 case "LIGHT_FOOTMEN" -> "Light Footmen";
                 case "HORSEMEN" -> "Horsemen";
                 case "CANNONS" -> "Cannons";
@@ -335,6 +369,21 @@ final class InfoText {
         return String.join(", ", parts);
     }
 
+    private static String actionText(String action) {
+        return switch (action) {
+            case "MOVE" -> "Move";
+            case "FIRE" -> "Fire";
+            case "SKIRMISH" -> "Skirmish";
+            case "CLOSE" -> "Close Combat";
+            case "CHARGE" -> "Charge";
+            case "RALLY" -> "Rally";
+            case "LEADER_MOVE" -> "Move leader";
+            case "AMBUSH" -> "Ambush";
+            case "BAGGAGE_MOVE" -> "Move baggage train";
+            default -> action;
+        };
+    }
+
     static String terrainListText(String list) {
         List<String> parts = new ArrayList<>();
         for (String token : list.split(",")) {
@@ -347,7 +396,7 @@ final class InfoText {
         return String.join("/", parts);
     }
 
-    /** Assignment scope suffix, e.g. " (MI,IR; REBEL only; from Woods/Swamp)". */
+    /** Assignment scope suffix, e.g. " (GR,SK; REBEL only; from Woods/Swamp)". */
     static String assignmentScopeText(ScenarioDef.SsrAssignment a) {
         List<String> parts = new ArrayList<>();
         if (!a.scopeTypes().isEmpty()) {
@@ -383,8 +432,9 @@ final class InfoText {
         for (AppliedSsr a : appliedSsrs(state, unit)) {
             ChartData.SsrDef def = a.def();
             String scopeToken = switch (def.effectCode()) {
-                case "DICE_DELTA", "DICE_DRM", "TARGET_DICE_DELTA" -> def.param(1);
-                case "MOVE_CAP_COST" -> def.param(1);
+                case "DICE_DELTA", "DICE_DRM", "TARGET_DICE_DELTA",
+                     "MOVE_CAP_COST", "WITHDRAW_DRM" -> def.param(1);
+                case "CAP_COST_AT_MOST" -> def.param(2);
                 case "NO_CLOSE_OR_CHARGE_INTO" -> null; // hex rule, handled below
                 default -> def.param(0);
             };
@@ -434,34 +484,52 @@ final class InfoText {
         if (unit.type() == UnitType.EL) {
             rules.add("Elite Infantry: +1 die at R1/Close/Defensive Fire, -1 DRM on morale checks.");
         }
-        if (unit.type() == UnitType.HL) {
-            rules.add("Highlander: exempt from the reduced-MP dice adjustment.");
-        }
         return rules;
     }
 
-    /** CAP costs relevant to a unit, from the Actions Table data (+ SSR move override). */
-    static String unitCapCosts(GameState state, Unit unit) {
-        ChartData charts = state.charts();
-        List<String> parts = new ArrayList<>();
-        Integer move = charts.actionCapOrNull("MOVE", unit.type());
-        for (AppliedSsr a : appliedSsrs(state, unit)) {
-            if (a.def().effectCode().equals("MOVE_CAP_COST")
-                    && ssrScopeApplies(a, a.def().param(1), unit)) {
-                move = a.def().intParam(0);
+    /**
+     * Chart CAP cost of an action for a unit with the scenario's SSR/trait
+     * overrides applied (MOVE_CAP_COST, then CAP_COST_AT_MOST caps, as in
+     * the engine), before any declared CAP reduction. Null when the chart
+     * cost is unknown.
+     */
+    static Integer actionCap(GameState state, String action, Unit unit) {
+        Integer cost = state.charts().actionCapOrNull(action, unit.type());
+        if (cost == null) return null;
+        List<AppliedSsr> applied = appliedSsrs(state, unit);
+        if (action.equals("MOVE")) {
+            for (AppliedSsr a : applied) {
+                if (a.def().effectCode().equals("MOVE_CAP_COST")
+                        && ssrScopeApplies(a, a.def().param(1), unit)) {
+                    cost = a.def().intParam(0);
+                }
             }
         }
+        for (AppliedSsr a : applied) {
+            if (a.def().effectCode().equals("CAP_COST_AT_MOST")
+                    && a.def().param(0).equals(action)
+                    && ssrScopeApplies(a, a.def().param(2), unit)) {
+                cost = Math.min(cost, a.def().intParam(1));
+            }
+        }
+        return cost;
+    }
+
+    /** CAP costs relevant to a unit, from the Actions Table data (+ SSR/trait overrides). */
+    static String unitCapCosts(GameState state, Unit unit) {
+        List<String> parts = new ArrayList<>();
+        Integer move = actionCap(state, "MOVE", unit);
         if (move != null) parts.add("Move " + move);
-        addCap(parts, charts, "Fire", "FIRE", unit);
-        addCap(parts, charts, "Skirmish", "SKIRMISH", unit);
-        addCap(parts, charts, "Close", "CLOSE", unit);
-        addCap(parts, charts, "Charge", "CHARGE", unit);
+        addCap(parts, state, "Fire", "FIRE", unit);
+        addCap(parts, state, "Skirmish", "SKIRMISH", unit);
+        addCap(parts, state, "Close", "CLOSE", unit);
+        addCap(parts, state, "Charge", "CHARGE", unit);
         return parts.isEmpty() ? "" : "CAP: " + String.join(" · ", parts);
     }
 
-    private static void addCap(List<String> parts, ChartData charts, String label,
+    private static void addCap(List<String> parts, GameState state, String label,
                                String action, Unit unit) {
-        Integer cap = charts.actionCapOrNull(action, unit.type());
+        Integer cap = actionCap(state, action, unit);
         if (cap != null) parts.add(label + " " + cap);
     }
 
@@ -623,14 +691,6 @@ final class InfoText {
 
     // ------------------------------------------------------------- scenario
 
-    static String chartName(ChartKind chart) {
-        return switch (chart) {
-            case SMALL -> "Small Battles";
-            case BATTLES -> "Battles";
-            case GRAND -> "Grand Battles";
-        };
-    }
-
     static String sideName(Side side) {
         return side.toString().replace('_', ' ');
     }
@@ -739,16 +799,12 @@ final class InfoText {
         return switch (type) {
             case LI -> "Line Infantry";
             case EL -> "Elite Infantry";
-            case HL -> "Highlander";
-            case MI -> "Militia";
-            case IR -> "Irregular";
+            case GR -> "Green Infantry";
             case SK -> "Skirmisher";
-            case NT -> "Native";
             case DR -> "Dragoon";
             case CV -> "Cavalry";
             case HU -> "Hussar";
             case AR -> "Artillery";
-            case SA -> "Siege Artillery";
         };
     }
 

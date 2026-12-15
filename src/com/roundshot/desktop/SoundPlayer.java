@@ -38,7 +38,6 @@ final class SoundPlayer {
         CAVALRY_CHARGE("cavalrycharge", 0.85, 1700),
         DRUMROLL("drumroll", 1.30, 1700),
         GALOPP("galopp", 1.15, 1150),
-        HIGHLAND_CHARGE("highlandcharge", 0.85, 1700),
         MARCH("march", 1.05, 1150),
         SKIRMISH("skirmish", 0.85, 1450),
         VOLLEY("volley", 0.90, 1450),
@@ -143,8 +142,8 @@ final class SoundPlayer {
      * follow the piece: horsemen gallop, artillery and baggage roll
      * with the wagons, foot marches, a lone leader rides (gallop).
      * Fire: LI/EL volley, everyone else skirmishes, cannons boom.
-     * Charges and close combat: cavalry and Highlanders have their
-     * own charge sounds, other foot uses its fire sound in melee.
+     * Charges and close combat: cavalry has its own charge sound,
+     * foot uses its fire sound in melee.
      * Impact (morale shake / elimination burst) adds nothing over
      * the fire or clash that caused it; rally is a short drumroll.
      */
@@ -154,8 +153,7 @@ final class SoundPlayer {
             case MOVE, RETREAT, ESCAPE -> movementSfx(cue);
             case CHARGE -> chargeSfx(cue);
             case CLOSE_COMBAT -> type != null
-                    && (type.unitClass() == UnitClass.HORSEMEN
-                        || type == UnitType.HL)
+                    && type.unitClass() == UnitClass.HORSEMEN
                     ? chargeSfx(cue) : fireSfx(cue);
             case VOLLEY -> type == UnitType.LI || type == UnitType.EL
                     ? Sfx.VOLLEY : Sfx.SKIRMISH;
@@ -180,7 +178,6 @@ final class SoundPlayer {
 
     private static Sfx chargeSfx(Animation.Cue cue) {
         UnitType type = cue.type();
-        if (type == UnitType.HL) return Sfx.HIGHLAND_CHARGE;
         if (type != null && type.unitClass() == UnitClass.HORSEMEN) {
             return Sfx.CAVALRY_CHARGE;
         }

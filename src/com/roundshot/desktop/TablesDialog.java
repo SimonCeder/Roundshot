@@ -1,9 +1,7 @@
 package com.roundshot.desktop;
 
 import com.roundshot.core.ChartData;
-import com.roundshot.core.ChartKind;
 import com.roundshot.core.CombatKind;
-import com.roundshot.core.OptionalRules;
 import com.roundshot.core.ScenarioDef;
 import com.roundshot.core.TerrainType;
 import com.roundshot.core.UnitType;
@@ -28,12 +26,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Non-modal reference tables dialog: the three battle charts, the
+ * Non-modal reference tables dialog: the battle table, the
  * Terrain Effects Chart, action CAP costs / unit data, and the SSR
  * definitions — every cell generated from the loaded chart data
  * ({@code data/charts/}), so the dialog cannot drift from the engine.
- * The current scenario's chart is shown first and marked. Reachable
- * from the Reference menu and the side-panel Tables button.
+ * Reachable from the Reference menu and the side-panel Tables button.
  */
 final class TablesDialog {
     private TablesDialog() {}
@@ -59,8 +56,7 @@ final class TablesDialog {
     /** Rebuilds only when the scenario changed (tables are otherwise static). */
     static void refreshIfShowing(GameController controller) {
         if (dialog != null && dialog.isShowing()
-                && !(controller.scenario().name() + "|" + controller.optionalRules().encode())
-                        .equals(shownScenario)) {
+                && !controller.scenario().name().equals(shownScenario)) {
             refresh(controller, false);
         }
     }
@@ -72,9 +68,8 @@ final class TablesDialog {
         tabs.setSelectedIndex(Math.min(shownTab, tabs.getTabCount() - 1));
         tabs.addChangeListener(e -> shownTab = tabs.getSelectedIndex());
         holder.add(tabs, BorderLayout.CENTER);
-        shownScenario = controller.scenario().name() + "|" + controller.optionalRules().encode();
-        dialog.setTitle("Tables — " + InfoText.chartName(controller.scenario().chart())
-                + " chart (" + ScenarioCatalog.displayName(controller.scenario()) + ")");
+        shownScenario = controller.scenario().name();
+        dialog.setTitle("Tables — " + ScenarioCatalog.displayName(controller.scenario()));
         holder.revalidate();
         holder.repaint();
     }
@@ -84,53 +79,45 @@ final class TablesDialog {
         ChartData charts = controller.charts();
         ScenarioDef scenario = controller.scenario();
         JTabbedPane tabs = new JTabbedPane();
-        tabs.addTab("Battle charts", battleChartsTab(charts, scenario.chart()));
+        tabs.addTab("Battle table", battleTableTab(charts));
         tabs.addTab("Terrain", terrainTab(charts, scenario));
         tabs.addTab("Actions & units", actionsTab(charts));
         tabs.addTab("SSRs", ssrTab(charts, scenario));
-        tabs.addTab("Optional rules", optionalRulesTab(controller.optionalRules()));
         tabs.setPreferredSize(new Dimension(800, 560));
         return tabs;
     }
 
     // ------------------------------------------------------------- tabs
 
-    private static JScrollPane battleChartsTab(ChartData charts, ChartKind current) {
+    private static JScrollPane battleTableTab(ChartData charts) {
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
         panel.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
-        List<ChartKind> order = new ArrayList<>();
-        order.add(current);
-        for (ChartKind chart : ChartKind.values()) if (chart != current) order.add(chart);
-        for (ChartKind chart : order) {
-            JLabel heading = new JLabel(InfoText.chartName(chart) + " Chart"
-                    + (chart == current ? "  (this scenario)" : "")
-                    + " — threshold / dice (blue = max 1 die, — = cannot)");
-            heading.setFont(new Font("SansSerif", Font.BOLD, 13));
-            heading.setAlignmentX(Component.LEFT_ALIGNMENT);
-            panel.add(heading);
-            String[] columns = {"Unit", "Fire R1", "Fire R2", "Fire R3",
-                    "Close", "Charge", "Charge range", "Move"};
-            DefaultTableModel model = new DefaultTableModel(columns, 0) {
-                @Override public boolean isCellEditable(int row, int col) { return false; }
-            };
-            for (UnitType type : UnitType.values()) {
-                List<Object> row = new ArrayList<>();
-                row.add(type.code() + " " + InfoText.unitTypeName(type));
-                for (CombatKind kind : new CombatKind[]{CombatKind.FIRE1, CombatKind.FIRE2,
-                        CombatKind.FIRE3, CombatKind.CLOSE, CombatKind.CHARGE}) {
-                    row.add(cellText(charts.battleCellOrNull(chart, type, kind)));
-                }
-                Integer chargeRange = charts.chargeRangeOrNull(chart, type);
-                row.add(chargeRange == null ? "—" : String.valueOf(chargeRange));
-                Integer move = charts.movementOrNull(type);
-                row.add(move == null ? "?" : String.valueOf(move));
-                model.addRow(row.toArray());
+        JLabel heading = new JLabel("Battle Table"
+                + " — threshold / dice (blue = max 1 die, — = cannot)");
+        heading.setFont(new Font("SansSerif", Font.BOLD, 13));
+        heading.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(heading);
+        String[] columns = {"Unit", "Fire R1", "Fire R2", "Fire R3",
+                "Close", "Charge", "Charge range", "Move"};
+        DefaultTableModel model = new DefaultTableModel(columns, 0) {
+            @Override public boolean isCellEditable(int row, int col) { return false; }
+        };
+        for (UnitType type : UnitType.values()) {
+            List<Object> row = new ArrayList<>();
+            row.add(type.code() + " " + InfoText.unitTypeName(type));
+            for (CombatKind kind : new CombatKind[]{CombatKind.FIRE1, CombatKind.FIRE2,
+                    CombatKind.FIRE3, CombatKind.CLOSE, CombatKind.CHARGE}) {
+                row.add(cellText(charts.battleCellOrNull(type, kind)));
             }
-            panel.add(table(model, new int[]{168, 84, 84, 84, 84, 84, 78, 52}));
+            row.add(chargeText(charts, type));
+            Integer move = charts.movementOrNull(type);
+            row.add(move == null ? "?" : String.valueOf(move));
+            model.addRow(row.toArray());
         }
+        panel.add(table(model, new int[]{196, 84, 84, 84, 84, 84, 78, 52}));
         JLabel note = new JLabel("<html><div style='width:560px'>Defensive Fire uses the Fire R1 column; Ambush uses Close;"
-                + " Countercharge uses Charge. Dice shown are chart dice before MP/Elite/SSR"
+                + " Countercharge uses Charge. Dice shown are table dice before MP/Elite/SSR"
                 + " adjustments — the side panel shows a selected unit's actual dice.</div></html>");
         note.setAlignmentX(Component.LEFT_ALIGNMENT);
         panel.add(note);
@@ -236,20 +223,21 @@ final class TablesDialog {
                     cap == null ? "?" : cap, String.join(", ", overrides)});
         }
         panel.add(table(model, new int[]{220, 80, 320}));
-        JLabel note = new JLabel("<html><div style='width:560px'>Eligibility and exceptions (engine rules): Skirmish — SK/IR/HL/Horsemen;"
-                + " Charge — HL/Horsemen; Close Combat — not Cannons; Ambush — inactive player,"
-                + " SK/IR/NT/HL/HU, 0 CAP; Rally 0 CAP for a Charismatic leader;"
-                + " SSR move-cost overrides (e.g. Rigid Artillery) replace the Move cost."
+        JLabel note = new JLabel("<html><div style='width:560px'>Eligibility and exceptions (engine rules): Skirmish — SK/Horsemen;"
+                + " Charge — Horsemen; Close Combat — not Cannons, 2 CAP for SK/Horsemen;"
+                + " Ambush — inactive player, SK/HU, 0 CAP;"
+                + " Rally 0 CAP for a Charismatic leader;"
+                + " SSR move-cost overrides (e.g. Rigid Artillery) replace the Move cost;"
+                + " scenario trait CAP caps can lower other costs."
                 + " Seize Initiative pays 1 stored CAP, not pool CAP.</div></html>");
         note.setAlignmentX(Component.LEFT_ALIGNMENT);
         panel.add(note);
 
-        JLabel unitsHeading = new JLabel("Units — class, movement, charge ranges");
+        JLabel unitsHeading = new JLabel("Units — class, movement, charge range");
         unitsHeading.setFont(new Font("SansSerif", Font.BOLD, 13));
         unitsHeading.setAlignmentX(Component.LEFT_ALIGNMENT);
         panel.add(unitsHeading);
-        String[] unitColumns = {"Unit", "Class", "Move",
-                "Charge (Small)", "Charge (Battles)", "Charge (Grand)"};
+        String[] unitColumns = {"Unit", "Class", "Move", "Charge range"};
         DefaultTableModel unitModel = new DefaultTableModel(unitColumns, 0) {
             @Override public boolean isCellEditable(int row, int col) { return false; }
         };
@@ -259,16 +247,14 @@ final class TablesDialog {
                     type.code() + " " + InfoText.unitTypeName(type),
                     type.unitClass().toString().replace('_', ' '),
                     move == null ? "?" : move,
-                    chargeText(charts, ChartKind.SMALL, type),
-                    chargeText(charts, ChartKind.BATTLES, type),
-                    chargeText(charts, ChartKind.GRAND, type)});
+                    chargeText(charts, type)});
         }
-        panel.add(table(unitModel, new int[]{220, 150, 80, 120, 130, 120}));
+        panel.add(table(unitModel, new int[]{220, 150, 80, 120}));
         return scroll(panel);
     }
 
-    private static String chargeText(ChartData charts, ChartKind chart, UnitType type) {
-        Integer range = charts.chargeRangeOrNull(chart, type);
+    private static String chargeText(ChartData charts, UnitType type) {
+        Integer range = charts.chargeRangeOrNull(type);
         return range == null ? "—" : String.valueOf(range);
     }
 
@@ -318,52 +304,6 @@ final class TablesDialog {
                     assignments.isEmpty() ? "—" : String.join("; ", assignments)});
         }
         panel.add(table(model, new int[]{176, 392, 204}, 36));
-        return scroll(panel);
-    }
-
-    private static JScrollPane optionalRulesTab(OptionalRules rules) {
-        JPanel panel = new JPanel();
-        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        panel.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
-        JLabel heading = new JLabel("Optional rules (chosen at scenario setup; "
-                + "Formation/Facing not implemented)");
-        heading.setFont(new Font("SansSerif", Font.BOLD, 13));
-        heading.setAlignmentX(Component.LEFT_ALIGNMENT);
-        panel.add(heading);
-        String[] columns = {"Rule", "Effect", "In this game"};
-        DefaultTableModel model = new DefaultTableModel(columns, 0) {
-            @Override public boolean isCellEditable(int row, int col) { return false; }
-        };
-        String nat = rules.nationalityRules() ? "ON" : "off";
-        model.addRow(new Object[]{"Nationality Rules", "Per-nation traits below (Player Aid).", nat});
-        String[][] nationRows = {
-            {"Austria: Horsemen Withdrawal", "Horsemen -1 on withdrawal die roll."},
-            {"Bavaria/Britain/Spain: Bayonet Doctrine", "Infantry +1 die in Close Combat."},
-            {"Britain/Russia: Tenacity", "Line Infantry destroyed: D6, on 1 remains at 1 MP."},
-            {"France: Improved Bayonet Doctrine", "From 1693: Infantry +1 die Close, 2 CAP to initiate (3 CAP before)."},
-            {"France: Limited Formation", "Infantry Column only (no Formation rules here); charging Horsemen -1 die."},
-            {"Jacobite: Charismatic Leadership", "Leader stacked with Highlander: morale +2."},
-            {"Jacobite: Highland Move", "4 CAP: all Highlanders may move 1 hex (hard limit)."},
-            {"Jacobite: Highland Tactics vs Volley", "Volley Fire bonus lost against Highlanders."},
-            {"Russia: Hussars Withdrawal", "Hussars -2 withdrawal; auto-retreat vs Infantry Close Combat."},
-            {"Russia: Dragoon Fire", "Dragoons use Line Infantry row firing at R1-R2."},
-            {"Spain: Limited Formation", "Infantry Column only (inert without Formation rules)."},
-            {"Spain: Unwieldy Cavalry", "Charging Cavalry morale check; fail = 1 hit."},
-            {"Sweden: Ga Pa", "+1 die Close Combat and Charges; Close costs 2 CAP."},
-            {"Turkey: Horsemen Withdrawal", "Horsemen -2 on withdrawal die roll."},
-            {"Turkey: Fierce Charge", "+1 die Close/Charges; 1 automatic hit when opponent passes induced morale check."},
-        };
-        for (String[] row : nationRows) model.addRow(new Object[]{row[0], row[1], nat});
-        model.addRow(new Object[]{"Combat at R1",
-                "Return fire at range 1; inactive chooses order; 2+ hits suppress, second fire +1 DRM.",
-                rules.combatAtR1() ? "ON" : "off"});
-        model.addRow(new Object[]{"Randomized Combat at R1",
-                "D6 + nationality modifier decides R1 fire order (tie: inactive first).",
-                rules.randomizedCombatAtR1() ? "ON" : "off"});
-        model.addRow(new Object[]{"Retreat in R1 Fire Combat",
-                "Natural 0 firing at range 1: retreat 1 hex (only first firer if both roll 0).",
-                rules.retreatInR1Fire() ? "ON" : "off"});
-        panel.add(table(model, new int[]{220, 420, 90}, 32));
         return scroll(panel);
     }
 

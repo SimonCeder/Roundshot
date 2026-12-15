@@ -508,9 +508,9 @@ public final class Fuzz {
                     addIfLegal(engine, rng, seen, out, new Command.MoveUnit(unit.id(), path));
                 }
             }
-            Integer chargeRange = state.charts().chargeRangeOrNull(state.scenario().chart(), unit.type());
+            Integer chargeRange = state.charts().chargeRangeOrNull(unit.type());
             if (chargeRange != null && chargeRange >= 1 && chargeRange <= 5
-                    && (unit.unitClass() == UnitClass.HORSEMEN || unit.type() == UnitType.HL)) {
+                    && unit.unitClass() == UnitClass.HORSEMEN) {
                 for (List<Hex> path : simplePaths(unit.hex(), chargeRange)) {
                     Hex last = path.get(path.size() - 1);
                     for (Hex target : enemyHexes) {
@@ -521,8 +521,8 @@ public final class Fuzz {
                     }
                 }
             }
-            boolean skirmishType = unit.type() == UnitType.SK || unit.type() == UnitType.IR
-                    || unit.type() == UnitType.HL || unit.unitClass() == UnitClass.HORSEMEN;
+            boolean skirmishType = unit.type() == UnitType.SK
+                    || unit.unitClass() == UnitClass.HORSEMEN;
             if (skirmishType) {
                 for (Hex step : HexGrid.neighbors(unit.hex())) {
                     for (Hex target : enemyHexes) {

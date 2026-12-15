@@ -2,8 +2,10 @@
 
 An unofficial, fan-made hex-and-counter wargame engine for early-modern
 battles (roughly 1680–1720), written in Java (JDK 17+, no external
-dependencies) with a Swing/Java2D desktop UI. Hotseat two-player, an AI
-opponent (Normal and Hard), and AI-vs-AI spectator mode.
+dependencies) with a Swing/Java2D desktop UI. Primarily human vs AI (Normal and Hard);
+hotseat two-player and AI-vs-AI spectator mode also exist. The design
+target is an AI turn that runs without player input (reaction
+bookkeeping automated); that policy layer is a planned follow-up.
 
 Roundshot is inspired by early-modern hex wargames of the horse-and-musket
 era. It is **not affiliated with, endorsed by, or derived from the artwork
@@ -46,8 +48,11 @@ combat, charge, rally — with reactions (defensive fire, withdraw, ambush)
 as explicit pending decisions. Exact combat previews show dice, modifiers
 and hit probabilities before you confirm. Animations, sound effects,
 counters/miniatures board styles, save/load by seed + command replay, and
-undo are built in. Optional nationality and close-range-fire rules are
-per-game toggles, default off.
+undo are built in. The core rules are roughly mid-18th-century; there are
+no per-game rule toggles and no engine knowledge of countries or dates —
+era and army flavour (pikes, matchlocks, rigid artillery, volley fire,
+shock doctrines) is scenario traits assigned in scenario data. One battle
+table, for regular battles of roughly 30,000-100,000 men total.
 
 The AI derives how to win from each scenario's victory data (win model),
 plans around a CAP shadow price, and evaluates candidate actions by Monte

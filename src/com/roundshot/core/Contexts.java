@@ -22,8 +22,6 @@ public final class Contexts {
         AMBUSH_CONTINUE_MOVE,
         /** Skirmish fire-first: move after the fire resolves. */
         SKIRMISH_MOVE,
-        /** Optional Combat at R1 / Retreat in R1: drive the exchange state machine. */
-        R1_EXCHANGE,
         /** Charge defensive fire: continue the charge sequence. */
         CHARGE_AFTER_DEFENSIVE,
         /** Charge attacker dice: retreat failed defenders, then mandatory advance. */
@@ -44,12 +42,8 @@ public final class Contexts {
             ChargeContext charge,
             Hex chargeTargetAfterMove,
             Simultaneous secondPool,
-            Hex skirmishFireTargetAfterMove,
-            boolean naturalZeroRolled,
-            R1Exchange r1,
-            List<String> highlandRemaining, int r1PoolHits) {
+            Hex skirmishFireTargetAfterMove) {
         public CombatContext {
-            highlandRemaining = highlandRemaining == null ? List.of() : List.copyOf(highlandRemaining);
             leaderIdsInTargetHex = List.copyOf(leaderIdsInTargetHex);
             remainingMovePath = remainingMovePath == null ? List.of() : List.copyOf(remainingMovePath);
         }
@@ -58,62 +52,24 @@ public final class Contexts {
                              boolean longRangeProtection, AfterHits afterHits, CloseContext close,
                              List<Hex> remainingMovePath) {
             this(attackerUnitId, targetHex, kind, remainingHits, naturalFiveRolled, leaderIdsInTargetHex,
-                    longRangeProtection, afterHits, close, remainingMovePath, null, null, null, null,
-                    false, null, List.of(), 0);
+                    longRangeProtection, afterHits, close, remainingMovePath, null, null, null, null);
         }
         public CombatContext withRemainingHits(int hits) {
             return new CombatContext(attackerUnitId, targetHex, kind, hits, naturalFiveRolled,
                     leaderIdsInTargetHex, longRangeProtection, afterHits, close, remainingMovePath,
-                    charge, chargeTargetAfterMove, secondPool, skirmishFireTargetAfterMove,
-                    naturalZeroRolled, r1, highlandRemaining, r1PoolHits);
+                    charge, chargeTargetAfterMove, secondPool, skirmishFireTargetAfterMove);
         }
         public CombatContext withSecondPool(Simultaneous second) {
             return new CombatContext(attackerUnitId, targetHex, kind, remainingHits, naturalFiveRolled,
                     leaderIdsInTargetHex, longRangeProtection, afterHits, close, remainingMovePath,
-                    charge, chargeTargetAfterMove, second, skirmishFireTargetAfterMove,
-                    naturalZeroRolled, r1, highlandRemaining, r1PoolHits);
+                    charge, chargeTargetAfterMove, second, skirmishFireTargetAfterMove);
         }
     }
 
-    /** Second simultaneous dice pool (counter-charge / Highlander), already rolled. */
+    /** Second simultaneous dice pool (counter-charge), already rolled. */
     public record Simultaneous(int attackerUnitId, Hex targetHex, CombatKind kind, int hits,
                                boolean naturalFiveRolled, List<Integer> leaderIdsInTargetHex) {
         public Simultaneous { leaderIdsInTargetHex = List.copyOf(leaderIdsInTargetHex); }
-    }
-
-    /**
-     * Optional Combat at R1 exchange state. Stage 0 = first side firing,
-     * 1 = second side firing, 2 = natural-0 retreats, 3 = finish.
-     * {@code queue} holds defender unit ids still to fire in the current
-     * stage (empty when the single attacker is firing).
-     */
-    public record R1Exchange(int attackerUnitId, Hex targetHex, List<Hex> skirmishMoveAfter,
-                             boolean defenderFirst, int stage, List<Integer> queue,
-                             int hitsThisStage, List<Integer> zeroUnitsFirst,
-                             List<Integer> zeroUnitsSecond, List<Integer> retreatQueue) {
-        public R1Exchange {
-            skirmishMoveAfter = skirmishMoveAfter == null ? null : List.copyOf(skirmishMoveAfter);
-            queue = List.copyOf(queue);
-            zeroUnitsFirst = List.copyOf(zeroUnitsFirst);
-            zeroUnitsSecond = List.copyOf(zeroUnitsSecond);
-            retreatQueue = List.copyOf(retreatQueue);
-        }
-        public R1Exchange withStageQueueHits(int newStage, List<Integer> newQueue, int hits) {
-            return new R1Exchange(attackerUnitId, targetHex, skirmishMoveAfter, defenderFirst,
-                    newStage, newQueue, hits, zeroUnitsFirst, zeroUnitsSecond, retreatQueue);
-        }
-        public R1Exchange withZero(int unitId, boolean firstStage) {
-            List<Integer> first = new java.util.ArrayList<>(zeroUnitsFirst);
-            List<Integer> second = new java.util.ArrayList<>(zeroUnitsSecond);
-            if (firstStage) { if (!first.contains(unitId)) first.add(unitId); }
-            else if (!second.contains(unitId)) second.add(unitId);
-            return new R1Exchange(attackerUnitId, targetHex, skirmishMoveAfter, defenderFirst,
-                    stage, queue, hitsThisStage, first, second, retreatQueue);
-        }
-        public R1Exchange withRetreatQueue(List<Integer> rq) {
-            return new R1Exchange(attackerUnitId, targetHex, skirmishMoveAfter, defenderFirst,
-                    stage, queue, hitsThisStage, zeroUnitsFirst, zeroUnitsSecond, rq);
-        }
     }
 
     public enum ChargePhase { CHOICES, DEFENSIVE_FIRE, WITHDRAW, RETREATS }
@@ -238,9 +194,7 @@ public final class Contexts {
             Hex leaderOfferFrom,
             Hex leaderOfferTo,
             List<Integer> loneLeaderIds,
-            List<Integer> declinedLeaderIds,
-            R1Exchange r1After,
-            List<String> highlandRemaining) {
+            List<Integer> declinedLeaderIds) {
         public RetreatContext {
             stack = List.copyOf(stack);
             chainUnitIds = List.copyOf(chainUnitIds);
@@ -248,7 +202,6 @@ public final class Contexts {
             leaderOfferQueue = List.copyOf(leaderOfferQueue);
             loneLeaderIds = List.copyOf(loneLeaderIds);
             declinedLeaderIds = List.copyOf(declinedLeaderIds);
-            highlandRemaining = highlandRemaining == null ? List.of() : List.copyOf(highlandRemaining);
         }
 
         public static RetreatContext start(int attackerUnitId, Hex awayFrom, boolean withdraw,
@@ -256,34 +209,31 @@ public final class Contexts {
                                            WithdrawFire withdrawFire) {
             return new RetreatContext(attackerUnitId, awayFrom, withdraw, close, charge,
                     withdrawFire, List.of(), List.of(), List.of(), List.of(), -1, null, null,
-                    List.of(), List.of(), null, List.of());
+                    List.of(), List.of());
         }
 
         public RetreatContext withStack(List<RetreatFrame> newStack) {
             return new RetreatContext(attackerUnitId, awayFrom, withdraw, close, charge,
                     withdrawFire, newStack, chainUnitIds, chainHexes, leaderOfferQueue,
-                    leaderOfferUnitId, leaderOfferFrom, leaderOfferTo, loneLeaderIds, declinedLeaderIds,
-                    r1After, highlandRemaining);
+                    leaderOfferUnitId, leaderOfferFrom, leaderOfferTo, loneLeaderIds, declinedLeaderIds);
         }
 
         public RetreatContext withChain(List<Integer> units, List<Hex> hexes) {
             return new RetreatContext(attackerUnitId, awayFrom, withdraw, close, charge,
                     withdrawFire, stack, units, hexes, leaderOfferQueue,
-                    leaderOfferUnitId, leaderOfferFrom, leaderOfferTo, loneLeaderIds, declinedLeaderIds,
-                    r1After, highlandRemaining);
+                    leaderOfferUnitId, leaderOfferFrom, leaderOfferTo, loneLeaderIds, declinedLeaderIds);
         }
 
         public RetreatContext withLeaderOffers(List<Integer> queue, int unitId, Hex from, Hex to) {
             return new RetreatContext(attackerUnitId, awayFrom, withdraw, close, charge,
                     withdrawFire, stack, chainUnitIds, chainHexes, queue,
-                    unitId, from, to, loneLeaderIds, declinedLeaderIds, r1After, highlandRemaining);
+                    unitId, from, to, loneLeaderIds, declinedLeaderIds);
         }
 
         public RetreatContext withLoneLeaders(List<Integer> leaders) {
             return new RetreatContext(attackerUnitId, awayFrom, withdraw, close, charge,
                     withdrawFire, stack, chainUnitIds, chainHexes, leaderOfferQueue,
-                    leaderOfferUnitId, leaderOfferFrom, leaderOfferTo, leaders, declinedLeaderIds,
-                    r1After, highlandRemaining);
+                    leaderOfferUnitId, leaderOfferFrom, leaderOfferTo, leaders, declinedLeaderIds);
         }
 
         public RetreatContext withDeclinedLeader(int leaderId) {
@@ -291,22 +241,8 @@ public final class Contexts {
             if (!declined.contains(leaderId)) declined.add(leaderId);
             return new RetreatContext(attackerUnitId, awayFrom, withdraw, close, charge,
                     withdrawFire, stack, chainUnitIds, chainHexes, leaderOfferQueue,
-                    leaderOfferUnitId, leaderOfferFrom, leaderOfferTo, loneLeaderIds, declined,
-                    r1After, highlandRemaining);
+                    leaderOfferUnitId, leaderOfferFrom, leaderOfferTo, loneLeaderIds, declined);
         }
 
-        public RetreatContext withR1After(R1Exchange r1) {
-            return new RetreatContext(attackerUnitId, awayFrom, withdraw, close, charge,
-                    withdrawFire, stack, chainUnitIds, chainHexes, leaderOfferQueue,
-                    leaderOfferUnitId, leaderOfferFrom, leaderOfferTo, loneLeaderIds,
-                    declinedLeaderIds, r1, highlandRemaining);
-        }
-
-        public RetreatContext withHighlandRemaining(List<String> remaining) {
-            return new RetreatContext(attackerUnitId, awayFrom, withdraw, close, charge,
-                    withdrawFire, stack, chainUnitIds, chainHexes, leaderOfferQueue,
-                    leaderOfferUnitId, leaderOfferFrom, leaderOfferTo, loneLeaderIds,
-                    declinedLeaderIds, r1After, remaining);
-        }
     }
 }

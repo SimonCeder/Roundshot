@@ -7,16 +7,12 @@ package com.roundshot.core;
 public enum UnitType {
     LI(UnitClass.INFANTRY),        // Line Infantry
     EL(UnitClass.INFANTRY),        // Elite Infantry
-    HL(UnitClass.LIGHT_FOOTMEN),   // Highlander
-    MI(UnitClass.LIGHT_FOOTMEN),   // Militia
-    IR(UnitClass.LIGHT_FOOTMEN),   // Irregular
+    GR(UnitClass.INFANTRY),        // Green Infantry (low-quality line)
     SK(UnitClass.LIGHT_FOOTMEN),   // Skirmisher
-    NT(UnitClass.LIGHT_FOOTMEN),   // Native
     DR(UnitClass.HORSEMEN),        // Dragoon
     CV(UnitClass.HORSEMEN),        // Cavalry
     HU(UnitClass.HORSEMEN),        // Hussar
-    AR(UnitClass.CANNONS),         // Artillery
-    SA(UnitClass.CANNONS);         // Siege Artillery
+    AR(UnitClass.CANNONS);         // Artillery
 
     private final UnitClass unitClass;
     UnitType(UnitClass unitClass) { this.unitClass = unitClass; }
@@ -24,6 +20,8 @@ public enum UnitType {
     public String code() { return name(); }
 
     public static UnitType fromCode(String code) {
+        // MI (the old Militia code) is Green infantry in old scenarios/saves.
+        if (code.equals("MI")) return GR;
         try { return valueOf(code); }
         catch (IllegalArgumentException e) { throw new IllegalArgumentException("Unknown unit code: " + code); }
     }

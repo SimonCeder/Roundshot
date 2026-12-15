@@ -10,7 +10,6 @@ The nine sound effects in this directory were sourced from
 | `cavalrycharge` | Cavalry charge / close combat |
 | `drumroll` | New turn, rally |
 | `galopp` | Horse movement |
-| `highlandcharge` | Highlander charge / close combat |
 | `march` | Infantry movement |
 | `skirmish` | Unorganised fire (light infantry / cavalry) |
 | `volley` | Organised fire (line / elite infantry) |

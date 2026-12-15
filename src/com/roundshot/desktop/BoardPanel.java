@@ -1091,7 +1091,7 @@ final class BoardPanel extends JPanel {
 
     private static Color actionColour(GameController.ActionKind kind) {
         return switch (kind) {
-            case MOVE, ESCAPE, LEADER_MOVE, BAGGAGE_MOVE, HIGHLAND_MOVE -> new Color(0x2E8B3A);
+            case MOVE, ESCAPE, LEADER_MOVE, BAGGAGE_MOVE -> new Color(0x2E8B3A);
             case FIRE -> new Color(0xC0271B);
             case CLOSE -> new Color(0xE07B1F);
             case CHARGE -> new Color(0x7A2EA0);
@@ -1118,7 +1118,6 @@ final class BoardPanel extends JPanel {
             Point2D.Double c = centre(e.getKey());
             String letters = switch (e.getValue()) {
                 case MOVE, LEADER_MOVE, BAGGAGE_MOVE -> "M";
-                case HIGHLAND_MOVE -> "HL";
                 case ESCAPE -> "Esc";
                 case FIRE -> "F";
                 case CLOSE -> "C";
@@ -1359,7 +1358,7 @@ final class BoardPanel extends JPanel {
             case "BAVARIA" -> new Color(0x9FC2DE);
             case "DENMARK", "TURKEY" -> new Color(0x7A4A8C);
             case "POLAND", "SAVOY" -> new Color(0xD98CA6);
-            case "GERMANY", "JACOBITE", "REBEL", "ZAPORIZHIAN_HOST" -> new Color(0x2B2B2B);
+            case "GERMANY", "REBEL", "ZAPORIZHIAN_HOST" -> new Color(0x2B2B2B);
             default -> fallback;
         };
     }
@@ -1542,9 +1541,8 @@ final class BoardPanel extends JPanel {
         return switch (code) {
             case "LI" -> 0.88;
             case "EL" -> 0.87;
-            case "HL", "IR" -> 0.85;
-            case "MI", "AR", "SA" -> 0.87;
-            case "SK", "NT", "CV", "HU" -> 0.86;
+            case "GR", "AR" -> 0.87;
+            case "SK", "CV", "HU" -> 0.86;
             case "DR" -> 0.85;
             default -> 0.86;
         };
@@ -1554,12 +1552,10 @@ final class BoardPanel extends JPanel {
     private static double humanCentreFraction(String code) {
         return switch (code) {
             case "DR" -> 0.84;
-            case "SA" -> 0.64;
             case "HU" -> 0.62;
             case "CV" -> 0.61;
             case "AR" -> 0.58;
-            case "NT" -> 0.54;
-            case "EL", "MI" -> 0.52;
+            case "EL", "GR" -> 0.52;
             case "SK" -> 0.44;
             default -> 0.50;
         };
@@ -1881,7 +1877,7 @@ final class BoardPanel extends JPanel {
             case "SPAIN" -> new Color(0xE3C33C);
             case "BAVARIA" -> new Color(0x7FB3D5);
             case "POLAND", "SAVOY" -> new Color(0xD95F8E);
-            case "GERMANY", "JACOBITE", "REBEL", "ZAPORIZHIAN_HOST" ->
+            case "GERMANY", "REBEL", "ZAPORIZHIAN_HOST" ->
                     new Color(0x5A5A6E);                   // black coat -> slate
             default -> sideColour(state, side);
         };
@@ -2486,7 +2482,7 @@ final class BoardPanel extends JPanel {
 
     /**
      * Fire effects by style. Line infantry volleys in two synchronised
-     * ranks; light footmen sporadically; cavalry the same distinction
+     * ranks; other foot sporadically; cavalry the same distinction
      * with fewer, smaller puffs; cannons fire three heavy shots with
      * visible cannonballs and impact bursts. Hits (engine outcome)
      * make everything denser/larger with impact smoke, flash and

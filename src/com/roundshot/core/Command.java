@@ -48,13 +48,6 @@ public sealed interface Command {
      * PROVISIONAL interpretation of the exact mechanics; verify against rulebook.
      */
     record UseCapReduction(int unitId) implements Command {}
-    /**
-     * Optional Jacobite Highland Move: for 4 CAP, each listed Highlander
-     * moves 1 hex (hard limit). Moves are "unitId:HEX" strings.
-     */
-    record HighlandMove(List<String> moves) implements Command {
-        public HighlandMove { moves = List.copyOf(moves); }
-    }
     record EndTurn() implements Command {}
     /** Answer to the current PendingDecision; optionIndex indexes its legalOptions(). */
     record ResolveDecision(int optionIndex) implements Command {}

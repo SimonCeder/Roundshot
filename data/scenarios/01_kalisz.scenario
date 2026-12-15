@@ -1,5 +1,4 @@
 scenario Kalisz
-chart BATTLES
 turns 16
 first COALITION
 provisional false

@@ -43,7 +43,7 @@ public sealed interface PendingDecision {
         public String description() { return "Allocate hit (" + context.remainingHits() + " remaining)"; }
     }
 
-    /** Optional advance after R1 fire empties the target hex. Options: Advance, Stay. */
+    /** Offered advance after range-1 fire empties the target hex. Options: Advance, Stay. */
     record AdvanceChoice(Side decidingSide, int unitId, Hex into) implements PendingDecision {
         public List<String> options() { return List.of("Advance into " + into, "Stay"); }
         public String description() { return "Advance into " + into + "?"; }
@@ -54,13 +54,11 @@ public sealed interface PendingDecision {
                               Integer advanceUnitId, Hex advanceInto, List<Hex> remainingMovePath,
                               Contexts.CombatContext afterPlacement, Contexts.CloseContext closeAfter,
                               Hex chargeTargetAfterMove, Hex skirmishFireTargetAfterMove,
-                              Contexts.RetreatContext retreatAfter,
-                              java.util.List<String> highlandRemaining)
+                              Contexts.RetreatContext retreatAfter)
             implements PendingDecision {
         public LeaderPlacementTie {
             candidates = List.copyOf(candidates);
             remainingMovePath = remainingMovePath == null ? List.of() : List.copyOf(remainingMovePath);
-            highlandRemaining = highlandRemaining == null ? List.of() : List.copyOf(highlandRemaining);
         }
         public List<String> options() { return candidates.stream().map(HexGrid::label).toList(); }
         public String description() { return "Place displaced leader where?"; }
@@ -142,30 +140,13 @@ public sealed interface PendingDecision {
 
     /** Ambush offer when a unit moves adjacent to a qualified defender. Options: Ambush, Let pass. */
     record AmbushOffer(Side decidingSide, int ambusherUnitId, int movingUnitId, List<Hex> remainingPath,
-                       Hex chargeTargetAfterMove, Hex skirmishFireTargetAfterMove,
-                       List<String> highlandRemaining) implements PendingDecision {
-        public AmbushOffer {
-            remainingPath = List.copyOf(remainingPath);
-            highlandRemaining = highlandRemaining == null ? List.of() : List.copyOf(highlandRemaining);
-        }
-        public AmbushOffer(Side decidingSide, int ambusherUnitId, int movingUnitId, List<Hex> remainingPath,
-                           Hex chargeTargetAfterMove, Hex skirmishFireTargetAfterMove) {
-            this(decidingSide, ambusherUnitId, movingUnitId, remainingPath,
-                    chargeTargetAfterMove, skirmishFireTargetAfterMove, List.of());
-        }
+                       Hex chargeTargetAfterMove, Hex skirmishFireTargetAfterMove) implements PendingDecision {
+        public AmbushOffer { remainingPath = List.copyOf(remainingPath); }
         public List<String> options() { return List.of("Ambush", "Let pass"); }
         public String description() { return "Ambush the moving unit?"; }
     }
 
-    /** Optional Combat at R1: inactive player chooses fire order. */
-    record R1FireOrder(Side decidingSide, int attackerUnitId, Hex targetHex,
-                       java.util.List<Hex> skirmishMoveAfter) implements PendingDecision {
-        public R1FireOrder { skirmishMoveAfter = skirmishMoveAfter == null ? null : List.copyOf(skirmishMoveAfter); }
-        public List<String> options() { return List.of("Fire first", "Fire second (+1 DRM)"); }
-        public String description() { return "Combat at R1: fire first or second?"; }
-    }
-
-    /** Defender choice against a charge: Highlander withdraw/stand, Horsemen withdraw/counter-charge. */
+    /** Defender choice against a charge: Horsemen withdraw/counter-charge. */
     record ChargeReaction(Side decidingSide, int defenderUnitId, List<String> optionLabels,
                           Contexts.ChargeContext charge) implements PendingDecision {
         public ChargeReaction { optionLabels = List.copyOf(optionLabels); }

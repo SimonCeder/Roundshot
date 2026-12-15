@@ -5,7 +5,6 @@ import com.roundshot.core.Command;
 import com.roundshot.core.GameState;
 import com.roundshot.core.Hex;
 import com.roundshot.core.Leader;
-import com.roundshot.core.OptionalRules;
 import com.roundshot.core.PendingDecision;
 import com.roundshot.core.ScenarioDef;
 import com.roundshot.core.Side;
@@ -122,7 +121,7 @@ final class UiFuzz {
                 new GameController.SideControl[]{
                         GameController.SideControl.AI_NORMAL,
                         GameController.SideControl.AI_NORMAL},
-                new int[]{0, 0}, true, OptionalRules.ALL);
+                new int[]{0, 0}, true);
         ControlPanel control = new ControlPanel(controller, () -> {}, () -> {}, () -> {});
         controller.setListener(control::refresh);
         int steps = 0;
@@ -149,15 +148,6 @@ final class UiFuzz {
     private static Result playGame(DataLoader.LoadedData data, ScenarioDef scenario, long seed,
                                    Map<String, Integer> stepKinds) {
         GameController controller = new GameController(data, scenario, seed);
-        if (seed % 2 != 0) {
-            // Odd seeds: all optional rules on (also exercises save/load
-            // persistence of the toggles in the round-trip below).
-            controller.newGame(scenario, seed,
-                    new GameController.SideControl[]{
-                            GameController.SideControl.HUMAN,
-                            GameController.SideControl.HUMAN},
-                    new int[]{0, 0}, true, OptionalRules.ALL);
-        }
         // Alternate fast animations / off by seed parity.
         controller.setAnimationSpeed(seed % 2 == 0
                 ? Animation.Speed.FAST : Animation.Speed.OFF);

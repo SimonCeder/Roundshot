@@ -5,6 +5,14 @@ examples, or scenario content. Numeric tables are data under `data/charts/`;
 scenario setups and victory parameters are data under `data/scenarios/`.
 Data syntax: `docs/DATA_FORMAT.md`.
 
+The core rules are roughly mid-18th-century. There are no per-game rule
+toggles and no engine knowledge of countries, scenario dates or eras:
+earlier/later and army-specific flavour is scenario traits (§13), assigned
+in scenario data. Extending the era should mean new trait definitions, not
+engine eras or new unit types. One battle table, for regular battles of
+roughly 30,000-100,000 men total; Austerlitz-scale and Finnish-War-scale
+battles are outside scope.
+
 ## 0. Terms and state
 
 - Two sides. Each side has a name, one or more nationalities, a base CAP
@@ -76,14 +84,19 @@ Data syntax: `docs/DATA_FORMAT.md`.
 
 | Class | Types | Move |
 |---|---|---:|
-| INFANTRY | LI, EL | 1 |
-| LIGHT_FOOTMEN | HL, MI, IR, SK, NT | HL/MI/IR 1; SK/NT 2 |
+| INFANTRY | EL, LI, GR | 1 |
+| LIGHT_FOOTMEN | SK | 2 |
 | HORSEMEN | DR, CV, HU | DR/CV 3; HU 4 |
-| CANNONS | AR, SA | AR 1; SA 0 |
+| CANNONS | AR | 1 |
 
-- Default starting MP/VP: LI 4/1, EL 4/2, CV 3/1, HL/SK/NT/DR/AR 2/1,
-  MI/IR/HU 2/0.5. SA default MP/VP are not defined; scenario data must
-  state them.
+- Infantry quality ladder: EL Elite, LI Line, GR Green (low-quality line
+  infantry: militia, newly raised, garrison or poorly drilled regiments).
+  SK covers real light infantry.
+- Eight unit types, plus leaders and baggage. LIGHT_FOOTMEN and
+  CANNONS remain stacking classes with one type each (SK, AR). Heavy
+  immobile guns, if ever needed, are AR with a scenario trait.
+- Default starting MP/VP: LI 4/1, EL 4/2, CV 3/1, SK/DR/AR 2/1,
+  GR/HU 2/0.5.
 - Scenario MP is also the unit's maximum MP.
 - Leaders move 4. Leaders are not units: no MP, no stacking slot, no LOS
   block, no movement block.
@@ -115,19 +128,18 @@ Data syntax: `docs/DATA_FORMAT.md`.
 |---|---:|---|
 | Move | 1 | unit with move > 0 |
 | Fire | 1 | unit with a chart cell at the range |
-| Skirmish | 2 | SK, IR, HL, HORSEMEN |
-| Charge | 2 | HL, HORSEMEN |
-| Close Combat | 2 | SK, IR, NT, HL, HORSEMEN |
-| Close Combat | 3 | MI, LI, EL |
+| Skirmish | 2 | SK, HORSEMEN |
+| Charge | 2 | HORSEMEN |
+| Close Combat | 2 | SK, HORSEMEN |
+| Close Combat | 3 | GR, LI, EL |
 | Rally | 1; 0 if charismatic | leader |
 | Leader Move | 0 | leader |
 | Baggage Move | 2 | baggage |
 | Escape | 1 | unit on its side's exit hex, move > 0 |
 | Ambush | 0 | reaction only, §10 |
-| Highland Move | 4 | optional rule only, §14 |
 
-- CANNONS cannot Close Combat or Charge. NT and MI cannot Skirmish.
-- SSR and optional rules may replace a listed cost.
+- CANNONS cannot Close Combat or Charge. GR cannot Skirmish.
+- Scenario traits may replace or cap a listed cost.
 
 ## 4. Stacking and movement
 
@@ -178,8 +190,8 @@ Data syntax: `docs/DATA_FORMAT.md`.
 
 ### 7.1 Dice, threshold, hits
 
-- Scenario selects chart `SMALL | BATTLES | GRAND`. Chart data gives, per
-  attacker type and kind (`FIRE1`, `FIRE2`, `FIRE3`, `CLOSE`, `CHARGE`), a
+- One battle table. Data gives, per attacker type and kind (`FIRE1`,
+  `FIRE2`, `FIRE3`, `CLOSE`, `CHARGE`), a
   threshold, base dice, and optional maximum dice. Missing cell = action
   not available.
 - Defensive Fire uses `FIRE1`. Ambush uses `CLOSE`. Countercharge uses
@@ -187,17 +199,16 @@ Data syntax: `docs/DATA_FORMAT.md`.
 - Dice count:
   `max(0, min(chart maximum if present, base dice + all dice deltas))`.
 - Base dice deltas:
-  - MP 1: -1 die. INFANTRY at MP 1-2: -1 die. HL exempt.
+  - MP 1: -1 die. INFANTRY at MP 1-2: -1 die.
   - EL at R1 or Close Combat: +1 die.
-  - SSR, optional-rule, fortified-city, and target effects as stated.
+  - Trait, fortified-city, and target effects as stated.
 - Each D10 hits iff `roll + net DRM >= threshold`, except natural 9 always
   hits and natural 0 always misses.
 - Each hit reduces one target unit by 1 MP. Allocate hits sequentially to
   a currently highest-MP unit in the target hex; owner breaks ties.
 - At MP 0 a unit is eliminated, except EL and SK roll D6: 1-2 leaves the
   unit alive at MP 1 instead.
-- Long-range floor: FIRE3, or FIRE2 on GRAND, cannot reduce a unit below
-  MP 1.
+- Long-range floor: FIRE3 cannot reduce a unit below MP 1.
 - Combat preview must expose chart cell, dice deltas, cap/floor, threshold,
   DRM terms, hit probability, expected hits, and hit distribution without
   mutating state.
@@ -249,7 +260,6 @@ Data syntax: `docs/DATA_FORMAT.md`.
      infantry checks first; pass makes the cannon pass; fail makes the
      cannon check separately.
   2. Each defender that passed may Defensive Fire at the attacker.
-     HL that passed also rolls CLOSE dice simultaneously with the attacker.
   3. Attacker rolls CLOSE dice.
   4. Each surviving defender that failed morale retreats (§10).
   5. If the target hex is vacated, attacker must advance, unless advance
@@ -258,19 +268,15 @@ Data syntax: `docs/DATA_FORMAT.md`.
 
 ## 9. Charge
 
-- Charger: HL or HORSEMEN. At declaration it is adjacent to no enemy unit,
-  has LOS to the target hex, and has a path of at most its chart charge
+- Charger: HORSEMEN. At declaration it is adjacent to no enemy unit,
+  has LOS to the target hex, and has a path of at most its charge
   range in entered hexes ending adjacent to the target.
-- Charge ranges: HL/CV 1 on BATTLES/GRAND, 2 on SMALL; DR/HU 2 on
-  BATTLES/GRAND, 3 on SMALL.
+- Charge ranges: CV 1; DR/HU 2.
 - Path hexes must satisfy stacking. Stop terrain may not be traversed,
   subject to §1 overrides. Fortified-city hexes may not be targeted.
 - Charger moves along the path; ambush may trigger (§10). Then reactions:
   - INFANTRY: morale; Defensive Fire if pass; retreat if fail and alive.
-  - HL: stand or withdraw. Standing HL: Defensive Fire if morale passes,
-    plus simultaneous dice hitting on modified roll >= 7. Withdraw uses
-    effective MP 4.
-  - Other LIGHT_FOOTMEN and CANNONS: automatic morale failure, no
+  - LIGHT_FOOTMEN and CANNONS: automatic morale failure, no
     Defensive Fire, retreat if alive after charger dice.
   - HORSEMEN: choose withdraw or countercharge, then morale-check.
     DR/HU withdraw uses effective MP 4 and DRM -1/-2 respectively; exact
@@ -287,7 +293,7 @@ Data syntax: `docs/DATA_FORMAT.md`.
 
 - Trigger: enemy unit moves or charges into a hex adjacent to an eligible
   ambusher in WOODS, HILL, or SWAMP.
-- Eligible: LIGHT_FOOTMEN except MI, and HU. Once per unit per turn;
+- Eligible: LIGHT_FOOTMEN and HU. Once per unit per turn;
   owner may decline. Only an attempt consumes the allowance.
 - Attempt: D6 1-2 = ambusher rolls CLOSE dice against the mover;
   3-5 = no effect; 6 = ambusher loses 1 MP.
@@ -370,14 +376,18 @@ Data syntax: `docs/DATA_FORMAT.md`.
   and the entering unit's side gains its VP permanently. Leaders do not
   capture baggage.
 
-## 13. SSR effects
+## 13. Scenario traits (SSR effects)
 
-- SSR assignments are per side, optionally scoped by unit types and/or
-  terrains. Inactive assignments have no effect.
+- Trait assignments are per side, optionally scoped by unit types,
+  nationality data token and/or terrains. Inactive assignments have no
+  effect. One catalogue holds era traits (pikes, matchlocks, rigid
+  artillery, volley fire) and doctrine/quality traits alike; a scenario
+  simply assigns what its armies and period call for. Irregulars of any
+  stripe are SK/GR plus traits, not a dedicated unit type.
 - Effects are modifier-pipeline entries. Dice deltas, DRM, cost changes,
   prohibitions, and retreat effects accumulate unless a cap/floor in §7.1
   applies.
-- Implemented SSR definitions (`data/charts/ssr.txt`):
+- Implemented trait definitions (`data/charts/ssr.txt`):
   - `BAYONET_DOCTRINE`: INFANTRY +1 CLOSE die.
   - `FORTIFIED_CITY`: attacks into held TOWN/FORT use -2 dice; Close
     Combat/Charge may not target those hexes.
@@ -387,7 +397,7 @@ Data syntax: `docs/DATA_FORMAT.md`.
   - `INFERIOR_ARTILLERY`: AR -1 die on fire and Defensive Fire.
   - `INFERIOR_HORSEMEN`: HORSEMEN -1 die in all combat.
   - `INFERIOR_INFANTRY`: INFANTRY -1 die on fire, Defensive Fire, Close.
-  - `MATCHLOCK_INFANTRY`: INFANTRY/MI -1 die on FIRE1/FIRE2/Close/
+  - `MATCHLOCK_INFANTRY`: INFANTRY -1 die on FIRE1/FIRE2/Close/
     Defensive Fire.
   - `RIGID_ARTILLERY`: AR Move costs 2 CAP; forced retreat destroys AR.
   - `ROUGH_TERRAIN_MASTERY`: +1 fire/Defensive Fire die from WOODS, SWAMP,
@@ -397,56 +407,22 @@ Data syntax: `docs/DATA_FORMAT.md`.
   - `SUPERIOR_HORSEMEN`: HORSEMEN +1 die in all combat.
   - `VOLLEY_FIRE`: INFANTRY at MP >= 3 gets +1 FIRE1/Defensive Fire die.
 
-## 14. Optional rules
+  - `BAYONET_ASSAULT`: INFANTRY +1 CLOSE die; INFANTRY Close Combat costs
+    at most 2 CAP.
+  - `SHOCK_DOCTRINE`: all units +1 CLOSE/CHARGE die; Close Combat costs at
+    most 2 CAP.
+  - `FIERCE_SHOCK`: all units +1 CLOSE/CHARGE die; the attacker takes 1
+    automatic hit for each defender morale check passed in that Close
+    Combat/Charge.
+  - `ELUSIVE_HORSEMEN` / `VERY_ELUSIVE_HORSEMEN`: HORSEMEN withdraw morale
+    DRM -1 / -2.
+  - `ELUSIVE_LIGHT_HORSE`: HU withdraw DRM -2; HU automatically retreats
+    when targeted by Infantry Close Combat.
+  - `TENACIOUS_LINE`: LI that would be eliminated rolls D6; on 1 it remains
+    at MP 1, including forced-retreat destruction.
+  - `STEADY_INFANTRY`: HORSEMEN charging INFANTRY roll 1 fewer die.
+  - `MOUNTED_FIRE`: DR uses the LI chart row for FIRE1/FIRE2/Defensive Fire.
+  - `UNWIELDY_CAVALRY`: CV morale-checks when charging; failure inflicts
+    1 hit.
 
-Four independent toggles, all default off, stored per game:
-`nationality`, `combat-r1`, `randomized-r1`, `retreat-r1`.
-`randomized-r1` implies `combat-r1`. Formation/facing and all other
-optional rules are not implemented.
-
-### 14.1 Nationality rules
-
-Applied by unit nationality. Scenario `optional-exception` removes a named
-rule for a nationality in that scenario.
-
-- Austria: HORSEMEN withdraw DRM -1.
-- Bavaria, Britain, Spain: INFANTRY +1 CLOSE die.
-- Britain, Russia: LI that would be eliminated rolls D6; on 1, remains at
-  MP 1.
-- France, scenario date >= 1693-10-04: INFANTRY +1 CLOSE die and Close
-  Combat cost 2. Before that date: French INFANTRY Close Combat cost 3.
-- France: HORSEMEN charging French INFANTRY roll 1 fewer die. Column-only
-  part is inert.
-- Jacobite: leader stacked with HL adds +2 to HL effective MP.
-  Highland Move costs 4 CAP; each HL may move 1 hex. Volley Fire bonus
-  does not apply against HL.
-- Russia: HU withdraw DRM -2 and automatically retreats from INFANTRY
-  Close Combat. DR uses LI chart row for FIRE1/FIRE2 and Defensive Fire.
-- Spain: charging CV morale-checks; failure inflicts 1 hit. Column-only
-  part is inert.
-- Sweden: +1 CLOSE/CHARGE die; Close Combat cost 2.
-- Turkey: HORSEMEN withdraw DRM -2. +1 CLOSE/CHARGE die; each opponent
-  morale pass induced by that Close Combat/Charge inflicts 1 automatic hit
-  on the opponent.
-
-### 14.2 Range-1 fire rules
-
-- Combat at R1: INFANTRY, LIGHT_FOOTMEN, or HORSEMEN firing at R1 may
-  receive return fire from both units in the target hex. CANNON defenders
-  may return fire; a CANNON attacker receives none.
-- Inactive side chooses firing order. If the first side inflicts at least
-  2 hits, return fire is suppressed. Otherwise the second side fires with
-  +1 DRM.
-- NT/SK in SWAMP, WOODS, HILL, or TOWN firing at R1 receive no return fire
-  unless the target contains NT, SK, or HU.
-- Applies to Fire and Skirmish fire at R1. Does not apply to Defensive
-  Fire in Close Combat/Charge. Facing-dependent clauses are inert.
-- Randomized order: each side rolls D6 plus nationality modifier; higher
-  total fires first; tie = inactive side first. Modifiers: +1 Britain,
-  Netherlands, Prussia; 0 Austria, Denmark, France, Savoy, Saxony and
-  unlisted nationalities; -1 Bavaria, Germany, Jacobite, Poland, Spain,
-  Sweden; -2 Portugal, Rebel, Russia, Turkey. Multiple nationalities in
-  the target hex sum.
-- Retreat in R1 fire: a firer rolling any natural 0 at R1 retreats 1 hex
-  under §10.2. With Combat at R1, second-side fire resolves before that
-  retreat. If both sides roll natural 0, only the first firer retreats.
+Formation/facing are not implemented.

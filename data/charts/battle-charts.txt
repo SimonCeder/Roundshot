@@ -1,118 +1,32 @@
-# Battle chart cells, transcribed from the PAC (charts.md section 2).
-# Format: chart <CHART> <TYPE> <FIRE1|FIRE2|FIRE3|CLOSE|CHARGE> threshold <int> dice <int> [maxDice <int>]
+# The single battle table: regular battles, roughly 30,000-100,000 men total.
+# Format: chart <TYPE> <FIRE1|FIRE2|FIRE3|CLOSE|CHARGE> threshold <int> dice <int> [maxDice <int>]
 # threshold = minimum modified D10 roll scoring a hit. dice = base dice (3 for every
-# printed cell; MP reduction, Elite +1 at R1/Close and SSR deltas are engine rules).
-# maxDice 1 = blue-shaded printed cell: only 1 die regardless.
-# A blank printed cell has NO line here: the unit cannot perform that combat.
-# There is no Defensive Fire column: Defensive Fire uses the FIRE1 (R1) column,
-# Ambush uses CLOSE, Countercharge uses CHARGE. LI and EL share one printed row
-# (identical thresholds; EL differs only in dice) and are split into two rows here.
-# Charge ranges (hexagon on the Charge cell) are in units.txt charge lines.
+# cell; MP reduction, Elite +1 at R1/Close and trait deltas are engine rules).
+# maxDice 1 = blue cell: only 1 die regardless. A blank cell has NO line here:
+# the unit cannot perform that combat. There is no Defensive Fire column:
+# Defensive Fire uses FIRE1, Ambush uses CLOSE, Countercharge uses CHARGE.
+# LI and EL share thresholds; EL differs only in dice. Charge ranges are in units.txt.
 
-# --- Battles Chart (PAC p.4 top) ---
-chart BATTLES LI FIRE2 threshold 9 dice 3 maxDice 1  # blue cell
-chart BATTLES LI FIRE1 threshold 7 dice 3
-chart BATTLES LI CLOSE threshold 6 dice 3
-chart BATTLES EL FIRE2 threshold 9 dice 3 maxDice 1  # blue cell
-chart BATTLES EL FIRE1 threshold 7 dice 3
-chart BATTLES EL CLOSE threshold 6 dice 3
-chart BATTLES HL FIRE1 threshold 9 dice 3
-chart BATTLES HL CLOSE threshold 4 dice 3
-chart BATTLES HL CHARGE threshold 5 dice 3
-chart BATTLES MI FIRE1 threshold 8 dice 3
-chart BATTLES MI CLOSE threshold 8 dice 3
-chart BATTLES IR FIRE1 threshold 9 dice 3
-chart BATTLES IR CLOSE threshold 8 dice 3
-chart BATTLES SK FIRE2 threshold 9 dice 3
-chart BATTLES SK FIRE1 threshold 8 dice 3
-chart BATTLES SK CLOSE threshold 7 dice 3
-chart BATTLES NT FIRE1 threshold 9 dice 3
-chart BATTLES NT CLOSE threshold 6 dice 3
-chart BATTLES AR FIRE3 threshold 9 dice 3 maxDice 1  # blue cell
-chart BATTLES AR FIRE2 threshold 8 dice 3
-chart BATTLES AR FIRE1 threshold 8 dice 3
-chart BATTLES SA FIRE3 threshold 9 dice 3 maxDice 1  # blue cell
-chart BATTLES SA FIRE2 threshold 8 dice 3
-chart BATTLES SA FIRE1 threshold 8 dice 3
-chart BATTLES DR FIRE1 threshold 8 dice 3
-chart BATTLES DR CLOSE threshold 7 dice 3
-chart BATTLES DR CHARGE threshold 8 dice 3
-chart BATTLES CV FIRE1 threshold 9 dice 3
-chart BATTLES CV CLOSE threshold 8 dice 3
-chart BATTLES CV CHARGE threshold 5 dice 3
-chart BATTLES HU FIRE1 threshold 9 dice 3
-chart BATTLES HU CLOSE threshold 8 dice 3
-chart BATTLES HU CHARGE threshold 8 dice 3
-
-# --- Grand Battles Chart (PAC p.4 middle) ---
-chart GRAND LI FIRE1 threshold 7 dice 3
-chart GRAND LI CLOSE threshold 6 dice 3
-chart GRAND EL FIRE1 threshold 7 dice 3
-chart GRAND EL CLOSE threshold 6 dice 3
-chart GRAND HL FIRE1 threshold 9 dice 3
-chart GRAND HL CLOSE threshold 4 dice 3
-chart GRAND HL CHARGE threshold 5 dice 3
-chart GRAND MI FIRE1 threshold 8 dice 3
-chart GRAND MI CLOSE threshold 8 dice 3
-chart GRAND IR FIRE1 threshold 9 dice 3
-chart GRAND IR CLOSE threshold 8 dice 3
-chart GRAND SK FIRE2 threshold 9 dice 3 maxDice 1  # blue cell
-chart GRAND SK FIRE1 threshold 8 dice 3
-chart GRAND SK CLOSE threshold 7 dice 3
-chart GRAND NT FIRE2 threshold 9 dice 3 maxDice 1  # blue cell
-chart GRAND NT FIRE1 threshold 9 dice 3
-chart GRAND NT CLOSE threshold 6 dice 3
-chart GRAND AR FIRE2 threshold 9 dice 3
-chart GRAND AR FIRE1 threshold 8 dice 3
-chart GRAND SA FIRE2 threshold 8 dice 3
-chart GRAND SA FIRE1 threshold 8 dice 3
-chart GRAND DR FIRE1 threshold 8 dice 3
-chart GRAND DR CLOSE threshold 7 dice 3
-chart GRAND DR CHARGE threshold 8 dice 3
-chart GRAND CV FIRE1 threshold 9 dice 3
-chart GRAND CV CLOSE threshold 8 dice 3
-chart GRAND CV CHARGE threshold 5 dice 3
-chart GRAND HU FIRE1 threshold 9 dice 3
-chart GRAND HU CLOSE threshold 8 dice 3
-chart GRAND HU CHARGE threshold 8 dice 3
-
-# --- Small Battles Chart (PAC p.4 bottom) ---
-chart SMALL LI FIRE2 threshold 9 dice 3
-chart SMALL LI FIRE1 threshold 7 dice 3
-chart SMALL LI CLOSE threshold 6 dice 3
-chart SMALL EL FIRE2 threshold 9 dice 3
-chart SMALL EL FIRE1 threshold 7 dice 3
-chart SMALL EL CLOSE threshold 6 dice 3
-chart SMALL HL FIRE2 threshold 9 dice 3 maxDice 1  # blue cell
-chart SMALL HL FIRE1 threshold 9 dice 3
-chart SMALL HL CLOSE threshold 4 dice 3
-chart SMALL HL CHARGE threshold 5 dice 3
-chart SMALL MI FIRE2 threshold 9 dice 3 maxDice 1  # blue cell
-chart SMALL MI FIRE1 threshold 8 dice 3
-chart SMALL MI CLOSE threshold 8 dice 3
-chart SMALL IR FIRE2 threshold 9 dice 3 maxDice 1  # blue cell
-chart SMALL IR FIRE1 threshold 9 dice 3
-chart SMALL IR CLOSE threshold 8 dice 3
-chart SMALL SK FIRE2 threshold 9 dice 3
-chart SMALL SK FIRE1 threshold 8 dice 3
-chart SMALL SK CLOSE threshold 7 dice 3
-chart SMALL NT FIRE2 threshold 9 dice 3 maxDice 1  # blue cell
-chart SMALL NT FIRE1 threshold 9 dice 3
-chart SMALL NT CLOSE threshold 6 dice 3
-chart SMALL AR FIRE3 threshold 9 dice 3
-chart SMALL AR FIRE2 threshold 8 dice 3
-chart SMALL AR FIRE1 threshold 8 dice 3
-chart SMALL SA FIRE3 threshold 9 dice 3
-chart SMALL SA FIRE2 threshold 8 dice 3
-chart SMALL SA FIRE1 threshold 8 dice 3
-chart SMALL DR FIRE2 threshold 8 dice 3 maxDice 1  # blue cell
-chart SMALL DR FIRE1 threshold 8 dice 3
-chart SMALL DR CLOSE threshold 7 dice 3
-chart SMALL DR CHARGE threshold 8 dice 3
-chart SMALL CV FIRE1 threshold 9 dice 3
-chart SMALL CV CLOSE threshold 8 dice 3
-chart SMALL CV CHARGE threshold 5 dice 3
-chart SMALL HU FIRE2 threshold 9 dice 3 maxDice 1  # blue cell
-chart SMALL HU FIRE1 threshold 9 dice 3
-chart SMALL HU CLOSE threshold 8 dice 3
-chart SMALL HU CHARGE threshold 8 dice 3
+chart LI FIRE2 threshold 9 dice 3 maxDice 1  # blue cell
+chart LI FIRE1 threshold 7 dice 3
+chart LI CLOSE threshold 6 dice 3
+chart EL FIRE2 threshold 9 dice 3 maxDice 1  # blue cell
+chart EL FIRE1 threshold 7 dice 3
+chart EL CLOSE threshold 6 dice 3
+chart GR FIRE1 threshold 8 dice 3
+chart GR CLOSE threshold 8 dice 3
+chart SK FIRE2 threshold 9 dice 3
+chart SK FIRE1 threshold 8 dice 3
+chart SK CLOSE threshold 7 dice 3
+chart AR FIRE3 threshold 9 dice 3 maxDice 1  # blue cell
+chart AR FIRE2 threshold 8 dice 3
+chart AR FIRE1 threshold 8 dice 3
+chart DR FIRE1 threshold 8 dice 3
+chart DR CLOSE threshold 7 dice 3
+chart DR CHARGE threshold 8 dice 3
+chart CV FIRE1 threshold 9 dice 3
+chart CV CLOSE threshold 8 dice 3
+chart CV CHARGE threshold 5 dice 3
+chart HU FIRE1 threshold 9 dice 3
+chart HU CLOSE threshold 8 dice 3
+chart HU CHARGE threshold 8 dice 3

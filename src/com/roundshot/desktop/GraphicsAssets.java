@@ -99,16 +99,19 @@ final class GraphicsAssets {
         if (cache.containsKey(key)) return cache.get(key);
         BufferedImage image = null;
         String rel = properties.getProperty(key);
-        if (rel == null && mode == Mode.CLEANROOM && key.startsWith("unit.")) {
-            // Convention path, so icons work without cleanroom.properties.
-            String code = key.substring("unit.".length());
-            rel = code.endsWith(".large")
-                    ? "units/large/unit_"
-                            + code.substring(0, code.length() - ".large".length())
-                            + ".png"
-                    : "units/unit_" + code + ".png";
-        }
         if (rel != null) image = readFile(rel.trim(), key.startsWith("terrain."));
+        if (image == null && mode == Mode.CLEANROOM && key.startsWith("unit.")) {
+            // Convention path, so icons work without cleanroom.properties.
+            // GR (Green) falls back to the old MI binary art files.
+            String code = key.substring("unit.".length());
+            boolean large = code.endsWith(".large");
+            if (large) code = code.substring(0, code.length() - ".large".length());
+            for (String c : assetCodes(code)) {
+                image = readFile((large ? "units/large/unit_" : "units/unit_")
+                        + c + ".png", false);
+                if (image != null) break;
+            }
+        }
         cache.put(key, image);
         return image;
     }
@@ -389,13 +392,15 @@ final class GraphicsAssets {
             // Detailed uniform figure for this nation, sliced from its
             // 4x3 matrix by tools/slice_cleanroom.py figures; then a
             // generic figure, then the symbolic icon at full scale.
-            BufferedImage figure = readFile(
-                    "units/" + FIGURE_VOLUME + "/"
-                            + nationFolder(unit.nationality())
-                            + "/" + code + ".png", false);
-            if (figure != null) return figure;
-            figure = readFile("units/" + code + ".png", false);
-            if (figure != null) return figure;
+            for (String c : assetCodes(code)) {
+                BufferedImage figure = readFile(
+                        "units/" + FIGURE_VOLUME + "/"
+                                + nationFolder(unit.nationality())
+                                + "/" + c + ".png", false);
+                if (figure != null) return figure;
+                figure = readFile("units/" + c + ".png", false);
+                if (figure != null) return figure;
+            }
             BufferedImage large = image("unit." + code + ".large");
             if (large != null) return large;
         }
@@ -409,9 +414,13 @@ final class GraphicsAssets {
      */
     BufferedImage figureImage(Unit unit) {
         if (!present || mode != Mode.CLEANROOM) return null;
-        return readFile("units/" + FIGURE_VOLUME + "/"
-                + nationFolder(unit.nationality())
-                + "/" + unit.type().code() + ".png", false);
+        for (String c : assetCodes(unit.type().code())) {
+            BufferedImage figure = readFile("units/" + FIGURE_VOLUME + "/"
+                    + nationFolder(unit.nationality())
+                    + "/" + c + ".png", false);
+            if (figure != null) return figure;
+        }
+        return null;
     }
 
     /**
@@ -426,6 +435,11 @@ final class GraphicsAssets {
         }
         return readFile("flags/" + FIGURE_VOLUME + "/"
                 + nationFolder(nationality) + ".png", false);
+    }
+
+    /** Art file codes to try: GR falls back to the old MI binary files. */
+    private static java.util.List<String> assetCodes(String code) {
+        return code.equals("GR") ? java.util.List.of("GR", "MI") : java.util.List.of(code);
     }
 
     /** Volume level holding the nation figure folders under units/. */
