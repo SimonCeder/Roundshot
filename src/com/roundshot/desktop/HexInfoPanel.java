@@ -213,7 +213,7 @@ final class HexInfoPanel extends JPanel {
         }
         Integer move = state.charts().movementOrNull(unit.type());
         sub.append("\nMove ").append(move == null ? "?" : move).append(" hex(es)");
-        Integer charge = state.charts().chargeRangeOrNull(state.scenario().chart(), unit.type());
+        Integer charge = state.charts().chargeRangeOrNull(unit.type());
         if (charge != null) sub.append(" · charge range ").append(charge);
         String capCosts = InfoText.unitCapCosts(state, unit);
         if (!capCosts.isEmpty()) sub.append(" · ").append(capCosts);
@@ -298,8 +298,7 @@ final class HexInfoPanel extends JPanel {
         StringBuilder sb = new StringBuilder();
         sb.append("Turn ").append(state.turn()).append('/').append(state.scenario().turns())
                 .append(" · ").append(InfoText.sideName(state.activeSide())).append(" to act with ")
-                .append(state.capAvailable()).append(" CAP")
-                .append(" · ").append(InfoText.chartName(state.scenario().chart())).append(" chart");
+                .append(state.capAvailable()).append(" CAP");
         for (Side side : state.scenario().sides()) {
             Leader ac = state.armyCommander(side);
             long alive = state.units().stream()
@@ -412,8 +411,7 @@ final class HexInfoPanel extends JPanel {
 
     /** Firepower by range as five chips (R1/R2/R3/Close/Charge) with tooltips. */
     private void addFirepowerChips(GameState state, Unit unit) {
-        JLabel heading = new JLabel("Firepower (" + InfoText.chartName(state.scenario().chart())
-                + ", " + unit.mp() + " MP):");
+        JLabel heading = new JLabel("Firepower (" + unit.mp() + " MP):");
         heading.setToolTipText("Dice and hit threshold by range at current MP;"
                 + " hover a chip for its sources. Before terrain/target modifiers.");
         heading.setFont(new Font("SansSerif", Font.BOLD, 11));

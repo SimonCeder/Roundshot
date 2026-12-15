@@ -186,10 +186,6 @@ final class EventText {
                     + (ev.die() == 0 ? ": " : ": die " + ev.die() + " - ") + ev.outcome() + ".";
         } else if (e instanceof GameEvent.FireCancelled ev) {
             return unitName(state, ev.attackerUnitId()) + " fire cancelled (" + ev.reason() + ").";
-        } else if (e instanceof GameEvent.R1OrderRolled ev) {
-            return "Randomized Combat at R1 order roll: attacker " + ev.attackerRoll()
-                    + ", defender " + ev.defenderRoll() + " - "
-                    + (ev.defenderFirst() ? "defender fires first." : "attacker fires first.");
         } else if (e instanceof GameEvent.AcReplaced ev) {
             return leaderName(state, ev.leaderId()) + " becomes the new Army Commander.";
         } else if (e instanceof GameEvent.AcReplacementFailed ev) {
@@ -228,7 +224,7 @@ final class EventText {
                 .append(", at ").append(HexGrid.label(u.hex()));
         Integer move = state.charts().movementOrNull(u.type());
         sb.append("\nMovement allowance: ").append(move == null ? "unknown (chart)" : move + " hex(es)");
-        Integer charge = state.charts().chargeRangeOrNull(state.scenario().chart(), u.type());
+        Integer charge = state.charts().chargeRangeOrNull(u.type());
         if (charge != null) sb.append(", charge range ").append(charge);
         if (u.specific()) sb.append("\nSpecific/named unit.");
         if (u.escaped()) sb.append("\nESCAPED off the map (not eliminated).");
@@ -678,9 +674,6 @@ final class EventText {
         if (command instanceof Command.Rally c) {
             return "Rally " + unitName(state, c.unitId()) + " with " + leaderName(state, c.leaderId());
         }
-        if (command instanceof Command.HighlandMove c) {
-            return "Highland Move: " + String.join(", ", c.moves());
-        }
         if (command instanceof Command.UseCapReduction c) {
             return "Declare CAP reduction for " + unitName(state, c.unitId());
         }
@@ -691,7 +684,7 @@ final class EventText {
 
     /**
      * Combat preview from the engine's real modifier pipeline
-     * ({@link Engine#previewCombatFrom}): chart base, every dice-count and
+     * ({@link Engine#previewCombatFrom}): battle-table base, every dice-count and
      * DRM modifier with its source, final dice/threshold and exact
      * probabilities. {@code fromHex} is where the attacker fires from (the
      * destination hex for skirmish move-then-fire). Unknown chart data and
@@ -716,14 +709,14 @@ final class EventText {
                         .append(" VP ").append(vp(t.vp())).append(';');
             }
         }
-        Integer cost = state.charts().actionCapOrNull(actionName, attacker.type());
+        Integer cost = InfoText.actionCap(state, actionName, attacker);
         if (cost != null) {
             int shown = cost;
             if (state.capReductionUnitId() != null && state.capReductionUnitId() == attacker.id()) {
                 shown = Math.max(0, shown - 1);
             }
             sb.append("\nCAP cost: ").append(shown)
-                    .append(shown != cost ? " (chart " + cost + ", CAP reduction applied)" : "")
+                    .append(shown != cost ? " (" + cost + " before the CAP reduction)" : "")
                     .append(" of ").append(state.capAvailable()).append(" available.");
         }
         Engine.CombatPreview preview;
@@ -733,7 +726,7 @@ final class EventText {
             sb.append("\nEngine preview unavailable: ").append(e.getMessage());
             return sb.toString();
         }
-        sb.append("\nChart base (").append(state.scenario().chart()).append(' ')
+        sb.append("\nBattle table base (")
                 .append(attacker.type().code()).append(' ').append(kind)
                 .append("): threshold ").append(preview.chartThreshold())
                 .append(", ").append(preview.chartDice()).append(" dice.");

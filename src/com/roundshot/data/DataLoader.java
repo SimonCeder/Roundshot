@@ -1,7 +1,6 @@
 package com.roundshot.data;
 
 import com.roundshot.core.ChartData;
-import com.roundshot.core.ChartKind;
 import com.roundshot.core.CombatKind;
 import com.roundshot.core.Hex;
 import com.roundshot.core.HexGrid;
@@ -195,7 +194,7 @@ public final class DataLoader {
                 case "action" -> {
                     // action <NAME> cap <int|?> [types <CODE,CODE,...>]
                     // The types form sets a per-unit-type CAP override (e.g. Close
-                    // Combat costs more for MI/Infantry); without it, the base cost.
+                    // Combat costs more for GR/Infantry); without it, the base cost.
                     requireTokens(source, line, 2);
                     Map<String, String> kv = keyValues(source, line, 2, Set.of());
                     Integer cap = intOrUnknown(source, line, required(source, line, kv, "cap"));
@@ -210,15 +209,13 @@ public final class DataLoader {
                     }
                 }
                 case "charge" -> {
-                    requireTokens(source, line, 3);
-                    ChartKind chart;
+                    requireTokens(source, line, 2);
                     UnitType type;
                     try {
-                        chart = ChartKind.valueOf(t[1]);
-                        type = UnitType.fromCode(t[2]);
+                        type = UnitType.fromCode(t[1]);
                     } catch (IllegalArgumentException e) { throw error(source, line, e.getMessage()); }
-                    Map<String, String> kv = keyValues(source, line, 3, Set.of());
-                    charts.putChargeRange(chart, type,
+                    Map<String, String> kv = keyValues(source, line, 2, Set.of());
+                    charts.putChargeRange(type,
                             intOrUnknown(source, line, required(source, line, kv, "range")));
                 }
                 default -> throw error(source, line, "unknown directive '" + t[0] + "'");
@@ -230,22 +227,20 @@ public final class DataLoader {
         for (Line line : lines(source, text)) {
             String[] t = line.tokens();
             if (!t[0].equals("chart")) throw error(source, line, "unknown directive '" + t[0] + "'");
-            requireTokens(source, line, 4);
-            ChartKind chart;
+            requireTokens(source, line, 3);
             UnitType type;
             CombatKind kind;
             try {
-                chart = ChartKind.valueOf(t[1]);
-                type = UnitType.fromCode(t[2]);
-                kind = CombatKind.valueOf(t[3]);
+                type = UnitType.fromCode(t[1]);
+                kind = CombatKind.valueOf(t[2]);
             } catch (IllegalArgumentException e) { throw error(source, line, e.getMessage()); }
             if (kind == CombatKind.DEFENSIVE) {
                 throw error(source, line, "no Defensive Fire chart column exists; "
                         + "Defensive Fire uses the FIRE1 column");
             }
-            Map<String, String> kv = keyValues(source, line, 4, Set.of());
+            Map<String, String> kv = keyValues(source, line, 3, Set.of());
             Integer maxDice = kv.containsKey("maxDice") ? parseInt(source, line, kv.get("maxDice")) : null;
-            charts.putBattleCell(chart, type, kind, new ChartData.BattleCell(
+            charts.putBattleCell(type, kind, new ChartData.BattleCell(
                     intOrUnknown(source, line, required(source, line, kv, "threshold")),
                     intOrUnknown(source, line, required(source, line, kv, "dice")),
                     maxDice));
@@ -267,7 +262,6 @@ public final class DataLoader {
 
     public static ScenarioDef parseScenario(String source, String text) {
         String name = null;
-        ChartKind chart = null;
         Integer turns = null;
         Side first = null;
         boolean provisional = false;
@@ -299,16 +293,21 @@ public final class DataLoader {
         java.time.LocalDate date = null;
         String subtitle = null;
         List<String> backgroundParagraphs = new ArrayList<>();
-        Set<String> optionalRuleExceptions = new HashSet<>();
 
         for (Line line : lines(source, text)) {
             String[] t = line.tokens();
             switch (t[0]) {
                 case "scenario" -> { requireTokens(source, line, 2); name = t[1]; }
                 case "chart" -> {
+                    // One battle table only. An old "chart BATTLES" line is
+                    // accepted and ignored; SMALL/GRAND scenarios were
+                    // balanced on removed tables and are rejected clearly.
                     requireTokens(source, line, 2);
-                    try { chart = ChartKind.valueOf(t[1]); }
-                    catch (IllegalArgumentException e) { throw error(source, line, "unknown chart '" + t[1] + "'"); }
+                    if (!t[1].equals("BATTLES")) {
+                        throw error(source, line, "chart '" + t[1] + "' no longer exists: "
+                                + "Roundshot has one battle table (regular battles); "
+                                + "remove the chart line and rebalance the scenario");
+                    }
                 }
                 case "turns" -> { requireTokens(source, line, 2); turns = parseInt(source, line, t[1]); }
                 case "first" -> { requireTokens(source, line, 2); first = new Side(t[1]); }
@@ -342,13 +341,6 @@ public final class DataLoader {
                         default -> throw error(source, line,
                                 "unknown hill-effects value '" + t[1] + "' (expected hill-to-hill or always)");
                     };
-                }
-                case "optional-exception" -> {
-                    // optional-exception <NATIONALITY> <RULE>: scenario removes
-                    // an Optional Nationality Rule (a scenario may remove Tenacity or Bayonet Doctrine
-                    // and Limited Formation).
-                    requireTokens(source, line, 3);
-                    optionalRuleExceptions.add(t[1] + ":" + t[2]);
                 }
                 case "side" -> {
                     requireTokens(source, line, 2);
@@ -748,18 +740,16 @@ public final class DataLoader {
             victoryGroups.add(new ScenarioDef.VictoryGroup(e.getKey(), true, e.getValue()));
         }
         if (name == null) throw new DataException(source + ": missing 'scenario' directive");
-        if (chart == null) throw new DataException(source + ": missing 'chart' directive");
         if (turns == null) throw new DataException(source + ": missing 'turns' directive");
         if (first == null) throw new DataException(source + ": missing 'first' directive");
         if (timeout == null) timeout = new ScenarioDef.TimeoutOutcome.BothLose();
-        return new ScenarioDef(name, chart, turns, first, provisional, sides, baseCap, terrain,
+        return new ScenarioDef(name, turns, first, provisional, sides, baseCap, terrain,
                 vpHexes, ssrAssignments, leaders, units, overstack, victoryGroups, timeout, immobile,
                 hillEffects == null ? ScenarioDef.HillEffects.HILL_TO_HILL : hillEffects,
                 impassableTerrain, baggage, terrainEffectOverrides, capSchedule, leaderMoveLimits,
                 fortifiedCityHexes, ignoreEntrenchment, vpHexGroups, exitHexes, ambushAchieved,
                 date, subtitle,
-                backgroundParagraphs.isEmpty() ? null : String.join("\n\n", backgroundParagraphs),
-                optionalRuleExceptions);
+                backgroundParagraphs.isEmpty() ? null : String.join("\n\n", backgroundParagraphs));
     }
 
     // -------------------------------------------------------------- validator
@@ -787,11 +777,9 @@ public final class DataLoader {
         if (missingCells > 0) {
             warnings.add("battle-charts.txt: " + missingCells + " battle-chart cell(s) with unknown (?) values");
         }
-        for (ChartKind chart : ChartKind.values()) {
-            for (UnitType type : List.of(UnitType.HL, UnitType.CV, UnitType.DR, UnitType.HU)) {
-                if (charts.chargeRangeOrNull(chart, type) == null) {
-                    warnings.add("units.txt: charge range unknown for " + chart + " " + type.code());
-                }
+        for (UnitType type : List.of(UnitType.CV, UnitType.DR, UnitType.HU)) {
+            if (charts.chargeRangeOrNull(type) == null) {
+                warnings.add("units.txt: charge range unknown for " + type.code());
             }
         }
         for (UnitType type : UnitType.values()) {
@@ -830,7 +818,7 @@ public final class DataLoader {
         };
         java.util.function.Predicate<String> isScope = v -> {
             for (String token : v.split(",")) {
-                if (token.equals("ALL")) continue;
+                if (token.equals("ALL") || token.equals("MI")) continue; // MI = old GR code
                 boolean ok = false;
                 for (UnitClass c : UnitClass.values()) if (token.equals(c.name())) ok = true;
                 for (UnitType t : UnitType.values()) if (token.equals(t.code())) ok = true;
@@ -864,11 +852,14 @@ public final class DataLoader {
                     String cond = p.get(i);
                     boolean ok = (cond.startsWith("MP_AT_LEAST_") && isInt.test(cond.substring("MP_AT_LEAST_".length())))
                             || (cond.startsWith("FROM_TERRAIN=") && isTerrains.test(cond.substring("FROM_TERRAIN=".length())))
-                            || (cond.startsWith("TARGET_TERRAIN=") && isTerrains.test(cond.substring("TARGET_TERRAIN=".length())));
+                            || (cond.startsWith("TARGET_TERRAIN=") && isTerrains.test(cond.substring("TARGET_TERRAIN=".length())))
+                            || (cond.startsWith("ATTACKER=") && isScope.test(cond.substring("ATTACKER=".length())));
                     if (!ok) errors.add(prefix + "unknown condition '" + cond + "'");
                 }
             }
-            case "NO_CLEAR_CHARGE_BONUS", "NO_FLANK_DIE", "NO_FIRE", "RETREAT_DESTROYS" -> {
+            case "NO_CLEAR_CHARGE_BONUS", "NO_FLANK_DIE", "NO_FIRE", "RETREAT_DESTROYS",
+                 "TENACITY", "AUTO_RETREAT_FROM_INFANTRY_CLOSE", "UNWIELDY_CHARGE",
+                 "HIT_PER_DEFENDER_MORALE_PASS" -> {
                 if (p.size() != 1 || !isScope.test(p.get(0))) {
                     errors.add(prefix + "expected <scope>, got " + p);
                 }
@@ -878,9 +869,21 @@ public final class DataLoader {
                     errors.add(prefix + "expected <terrainList>, got " + p);
                 }
             }
-            case "MOVE_CAP_COST" -> {
+            case "MOVE_CAP_COST", "WITHDRAW_DRM" -> {
                 if (p.size() != 2 || !isInt.test(p.get(0)) || !isScope.test(p.get(1))) {
                     errors.add(prefix + "expected <int> <scope>, got " + p);
+                }
+            }
+            case "CAP_COST_AT_MOST" -> {
+                if (p.size() != 3 || !isInt.test(p.get(1)) || !isScope.test(p.get(2))) {
+                    errors.add(prefix + "expected <action> <int> <scope>, got " + p);
+                }
+            }
+            case "CHART_ROW" -> {
+                boolean typeOk = p.size() == 3 && java.util.Arrays.stream(UnitType.values())
+                        .anyMatch(t -> t.code().equals(p.get(1)));
+                if (p.size() != 3 || !isScope.test(p.get(0)) || !typeOk || !isKinds.test(p.get(2))) {
+                    errors.add(prefix + "expected <scope> <type> <kinds>, got " + p);
                 }
             }
             default -> errors.add(prefix + "unknown effect code");

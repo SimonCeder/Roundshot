@@ -33,8 +33,7 @@ import java.util.Map;
  *       Portugal (white with blue quinas), Turkey (red with white
  *       crescent), Prussia (black eagle on white, kingdom from 1701),
  *       Germany/Imperial (black eagle on gold), America/colonial
- *       (red ensign with Union canton), Jacobite/Scotland (St Andrew
- *       saltire; the white cockade was the Jacobite badge).</li>
+ *       (red ensign with Union canton).</li>
  *   <li>Arms-based simplifications: Austria (Habsburg black over
  *       gold; regiments carried varied colours), Saxony (Wettin arms:
  *       black/gold stripes with green crancelin), Poland (white eagle
@@ -53,7 +52,7 @@ final class NationFlags {
     private NationFlags() {}
 
     enum Pattern {
-        FIELD, HSTRIPES, NORDIC, CROSS, SALTIRE, BURGUNDY, LOZENGES,
+        FIELD, HSTRIPES, NORDIC, CROSS, BURGUNDY, LOZENGES,
         UNION, RED_ENSIGN, CRANCELIN
     }
 
@@ -105,8 +104,6 @@ final class NationFlags {
                     c(0x2E4A2E), GOLD)),
             Map.entry("ROYALIST", new Spec(Pattern.CROSS, Emblem.NONE,
                     WHITE, c(0xC8102E))),
-            Map.entry("JACOBITE", new Spec(Pattern.SALTIRE, Emblem.NONE,
-                    WHITE, c(0x1D5FA8))),
             Map.entry("GERMANY", new Spec(Pattern.FIELD, Emblem.EAGLE,
                     GOLD, BLACK)),
             Map.entry("ZAPORIZHIAN_HOST", new Spec(Pattern.FIELD, Emblem.CROSS,
@@ -168,18 +165,16 @@ final class NationFlags {
                 g.fillRect(w / 2 - t / 2, 0, t, h);
                 g.fillRect(0, h / 2 - t / 2, w, t);
             }
-            case SALTIRE, BURGUNDY -> {
+            case BURGUNDY -> {
                 g.setColor(col[1]);
-                double t = Math.max(2.0, h / (spec.pattern() == Pattern.BURGUNDY ? 7.0 : 5.0));
+                double t = Math.max(2.0, h / 7.0);
                 saltire(g, 0, 0, w, h, t);
-                if (spec.pattern() == Pattern.BURGUNDY) {
-                    // Ragged knots along the Burgundy saltire: small
-                    // stubs perpendicular to each diagonal.
-                    double len = Math.hypot(w, h);
-                    for (double f = 0.16; f < 0.9; f += 0.14) {
-                        stub(g, w * f, h * f, -h / len, w / len, t * 0.62);
-                        stub(g, w * f, h * (1 - f), h / len, w / len, t * 0.62);
-                    }
+                // Ragged knots along the Burgundy saltire: small
+                // stubs perpendicular to each diagonal.
+                double len = Math.hypot(w, h);
+                for (double f = 0.16; f < 0.9; f += 0.14) {
+                    stub(g, w * f, h * f, -h / len, w / len, t * 0.62);
+                    stub(g, w * f, h * (1 - f), h / len, w / len, t * 0.62);
                 }
             }
             case LOZENGES -> {

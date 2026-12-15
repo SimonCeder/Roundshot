@@ -265,7 +265,7 @@ final class ControlPanel extends JPanel {
         buttons.add(smallButton("New Game", "Back to the scenario list", onNewGame));
         buttons.add(smallButton("Scenario", "Scenario info: victory, SSRs, setup (Reference menu)",
                 onScenarioInfo));
-        buttons.add(smallButton("Tables", "Battle charts, terrain, actions/CAP, SSRs (Reference menu)",
+        buttons.add(smallButton("Tables", "Battle table, terrain, actions/CAP, SSRs (Reference menu)",
                 onTables));
         buttons.add(smallButton("Save", "Save scenario + seed + commands", onSave));
         buttons.add(smallButton("Load", "Load and replay a save", onLoad));
@@ -698,8 +698,7 @@ final class ControlPanel extends JPanel {
         sb.append(state.scenario().name())
                 .append(state.scenario().provisional() ? " (PROVISIONAL setup)" : "")
                 .append(" — ").append(ScenarioCatalog.dateText(state.scenario()))
-                .append(", ").append(InfoText.chartName(state.scenario().chart()))
-                .append(" chart, seed ").append(controller.seed()).append('\n');
+                .append(", seed ").append(controller.seed()).append('\n');
         sb.append("Game turn ").append(state.turn()).append(" / ").append(state.scenario().turns())
                 .append("\nActive side: ").append(state.activeSide())
                 .append(" — CAP available: ").append(state.capAvailable())

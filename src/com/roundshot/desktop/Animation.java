@@ -55,8 +55,8 @@ final class Animation {
     /**
      * Sound-hook moment, fired as a step starts. Carries the acting
      * piece so the sound layer can pick by unit type (march vs
-     * gallop vs wagon, volley vs skirmish, cavalry vs Highlander
-     * charge) without re-deriving it.
+     * gallop vs wagon, volley vs skirmish, cavalry charge) without
+     * re-deriving it.
      */
     record Cue(Kind kind, UnitType type, boolean baggage, boolean leader) {
         enum Kind {
@@ -83,7 +83,7 @@ final class Animation {
     enum FireStyle {
         /** Line/elite infantry: synchronised ranks of smoke. */
         VOLLEY,
-        /** Light footmen: scattered puffs at random moments. */
+        /** Green infantry / light footmen: scattered puffs at random moments. */
         SPORADIC,
         /** Heavy cavalry: one ordered rank, less volume than infantry. */
         CAVALRY_ORDERED,
@@ -95,7 +95,7 @@ final class Animation {
 
     /**
      * Fire style from unit data: cannons by class, line infantry (LI) and
-     * elite infantry (EL) volley in ranks, other footmen (HL/MI/IR/SK/NT)
+     * elite infantry (EL) volley in ranks, other foot (GR/SK)
      * fire sporadically, heavy cavalry (CV) in one ordered rank, light
      * horse (HU/DR) sporadically.
      */

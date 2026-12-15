@@ -311,12 +311,11 @@ public final class Evaluator {
     /** Unit value: VP at stake, MP fraction, type premium (plan 7.2). */
     public static double unitValue(Unit u) {
         double premium = switch (u.type()) {
-            case AR, SA -> 0.26;
+            case AR -> 0.26;
             case EL -> 0.20;
             case CV -> 0.18;
-            case HL -> 0.13;
             case DR, HU -> 0.10;
-            case SK, NT -> 0.08;
+            case SK -> 0.08;
             default -> 0.04;
         };
         return u.vp() * (0.35 + 0.65 * ((double) u.mp() / u.startMp())) + premium;

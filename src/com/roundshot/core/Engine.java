@@ -19,7 +19,7 @@ import java.util.Queue;
  * 1-MP protection, EL/SK survival, leader casualty, R1 advance); skirmish move+fire;
  * close combat (reaction choice, morale, defensive fire, attacker dice, retreats,
  * mandatory advance); charge (approach, reaction choices, morale, defensive fire,
- * withdraw, simultaneous counter-charge/Highlander dice, retreats, advance);
+ * withdraw, simultaneous counter-charge dice, retreats, advance);
  * ambush offers during movement and charge approach; retreat/withdraw
  * displacement chains with morale checks and explicit depth/loop guards;
  * leader free-withdraw choices; skirmish move-first through ambush and
@@ -30,10 +30,9 @@ import java.util.Queue;
  * scenario terrain-effect overrides (stop/LOS), CAP schedules, leader move
  * limits, hex-scoped Fortified City, SSR terrains= scope, ignore-entrenchment
  * units, VP hex groups, exit-hex escape, and ambush-achieved auto-success.
- * Optional rules (owner decision 2026-12-14): Nationality Rules and
- * close-range fire rules (Combat at R1, Randomized Combat at R1,
- * Retreat in R1 Fire Combat) as per-game toggles, default off.
- * Formation/Facing remain out of scope.
+ * Scenario traits are data-driven SSR assignments; the engine knows no
+ * countries, scenario dates or per-game rule toggles. Formation/facing
+ * remain out of scope.
  *
  * <p>Any resolution needing an unknown ("?"/absent) chart value throws
  * UnknownDataException instead of guessing.
@@ -46,11 +45,7 @@ public final class Engine {
     private final DiceSource dice;
 
     public Engine(ScenarioDef scenario, ChartData charts, DiceSource dice) {
-        this(scenario, charts, dice, OptionalRules.NONE);
-    }
-
-    public Engine(ScenarioDef scenario, ChartData charts, DiceSource dice, OptionalRules optionalRules) {
-        this.state = new GameState(scenario, charts, optionalRules);
+        this.state = new GameState(scenario, charts);
         this.dice = dice;
         List<GameEvent> events = new ArrayList<>();
         events.add(new GameEvent.GameTurnStarted(1));
@@ -113,7 +108,6 @@ public final class Engine {
         else if (command instanceof Command.MoveBaggage c) moveBaggage(c, events);
         else if (command instanceof Command.Rally c) rally(c, events);
         else if (command instanceof Command.UseCapReduction c) useCapReduction(c, events);
-        else if (command instanceof Command.HighlandMove c) highlandMove(c, events);
         else if (command instanceof Command.EndTurn) endTurn(events);
         else throw new Exceptions.IllegalCommandException("Command not legal now: " + command);
     }
@@ -163,9 +157,9 @@ public final class Engine {
             // copied state (same validation the real command will face).
             try {
                 Integer chargeRange = state.charts().chargeRangeOrNull(
-                        state.scenario().chart(), u.type());
+                        u.type());
                 if (chargeRange != null && chargeRange >= 1 && chargeRange <= 5
-                        && (u.unitClass() == UnitClass.HORSEMEN || u.type() == UnitType.HL)
+                        && u.unitClass() == UnitClass.HORSEMEN
                         && !immobile(u)
                         && state.capAvailable() >= effectiveCost("CHARGE", u)) {
                     List<List<Hex>> paths = simplePaths(u.hex(), chargeRange);
@@ -182,8 +176,8 @@ public final class Engine {
             // skirmish forms are legal commands but are not enumerated:
             // plain Move/Fire cover them at lower or equal CAP cost.
             try {
-                boolean skirmishType = u.type() == UnitType.SK || u.type() == UnitType.IR
-                        || u.type() == UnitType.HL || u.unitClass() == UnitClass.HORSEMEN;
+                boolean skirmishType = u.type() == UnitType.SK
+                        || u.unitClass() == UnitClass.HORSEMEN;
                 if (skirmishType && !immobile(u)
                         && state.capAvailable() >= effectiveCost("SKIRMISH", u)) {
                     List<Hex> targets = new ArrayList<>();
@@ -201,34 +195,6 @@ public final class Engine {
                     }
                 }
             } catch (Exceptions.UnknownDataException ignored) { }
-        }
-        // Optional Highland Move candidates: one per destination of each
-        // Jacobite Highlander; other Highlanders auto-move toward nearest
-        // enemy in the candidate (engine validates the explicit list).
-        if (state.optionalRules().nationalityRules() && state.capAvailable() >= 4) {
-            List<Unit> highlanders = state.units().stream()
-                    .filter(u -> u.alive() && u.side().equals(active) && !u.actedThisTurn()
-                            && u.type() == UnitType.HL && "JACOBITE".equals(u.nationality())
-                            && !immobile(u)).toList();
-            for (Unit hl : highlanders) {
-                for (Hex dest : HexGrid.neighbors(hl.hex())) {
-                    List<String> moves = new ArrayList<>();
-                    moves.add(hl.id() + ":" + HexGrid.label(dest));
-                    for (Unit other : highlanders) {
-                        if (other.id() == hl.id()) continue;
-                        Hex best = null; int bestDist = Integer.MAX_VALUE;
-                        for (Hex n : HexGrid.neighbors(other.hex())) {
-                            int d = state.units().stream()
-                                    .filter(e -> e.alive() && !e.side().equals(active))
-                                    .mapToInt(e -> HexGrid.distance(n, e.hex())).min().orElse(99);
-                            if (d < bestDist) { bestDist = d; best = n; }
-                        }
-                        if (best != null) moves.add(other.id() + ":" + HexGrid.label(best));
-                    }
-                    Command.HighlandMove candidate = new Command.HighlandMove(moves);
-                    if (trialLegal(candidate)) out.add(candidate);
-                }
-            }
         }
         for (Leader l : state.leaders()) {
             if (!l.alive() || !l.side().equals(active) || l.actedThisTurn()) continue;
@@ -570,7 +536,7 @@ public final class Engine {
      */
     private boolean canDefensiveFire(Unit defender) {
         return !cannotFire(defender)
-                && state.charts().battleCellOrNull(state.scenario().chart(), defender.type(),
+                && state.charts().battleCellOrNull(defender.type(),
                         CombatKind.FIRE1) != null;
     }
 
@@ -616,46 +582,36 @@ public final class Engine {
     }
 
 
-    // ------------------------------------------------- optional nationality rules
+    // ------------------------------------------------- scenario traits
 
-    /** Nationality rule active for this unit (toggle on, not scenario-excepted). */
-    private boolean natRule(Unit unit, String rule) {
-        return state.optionalRules().nationalityRules()
-                && !state.scenario().optionalRuleExcepted(unit.nationality(), rule);
-    }
-
-    private boolean natIs(Unit unit, String nationality, String rule) {
-        return natRule(unit, rule) && nationality.equals(unit.nationality());
-    }
-
-    /** France Improved Bayonet Doctrine applies from 1693-10-04 on. */
-    private boolean franceImprovedBayonet() {
-        return state.scenario().date() != null
-                && !state.scenario().date().isBefore(java.time.LocalDate.of(1693, 10, 4));
-    }
-
-    /** Withdraw morale DRM from nationality rules (stacks with core DR/HU DRM). */
-    private List<GameEvent.Modifier> withdrawNatModifiers(Unit unit) {
+    /** Withdraw morale DRMs from WITHDRAW_DRM scenario traits. */
+    private List<GameEvent.Modifier> withdrawTraitModifiers(Unit unit) {
         List<GameEvent.Modifier> out = new ArrayList<>();
-        if (unit.unitClass() != UnitClass.HORSEMEN) return out;
-        if (natIs(unit, "AUSTRIA", "HORSEMEN_WITHDRAWAL")) {
-            out.add(new GameEvent.Modifier("Austrian Horsemen Withdrawal", -1));
-        }
-        if (natIs(unit, "TURKEY", "HORSEMEN_WITHDRAWAL")) {
-            out.add(new GameEvent.Modifier("Turkish Horsemen Withdrawal", -2));
-        }
-        if (unit.type() == UnitType.HU && natIs(unit, "RUSSIA", "HUSSARS_WITHDRAWAL")) {
-            out.add(new GameEvent.Modifier("Russian Hussars Withdrawal", -2));
+        for (SsrEffect e : ssrEffects(unit.side())) {
+            if (e.def().effectCode().equals("WITHDRAW_DRM")
+                    && ssrAppliesTo(e, e.def().param(1), unit) && e.def().intParam(0) != 0) {
+                out.add(new GameEvent.Modifier(e.def().name(), e.def().intParam(0)));
+            }
         }
         return out;
     }
 
-    /** Jacobite Charismatic Leadership: leader stacked with HL raises its morale by 2. */
-    private int charismaticLeadershipBonus(Unit unit) {
-        if (unit.type() != UnitType.HL || !natIs(unit, "JACOBITE", "CHARISMATIC_LEADERSHIP")) return 0;
-        boolean leaderPresent = state.aliveLeadersAt(unit.hex()).stream()
-                .anyMatch(l -> l.side().equals(unit.side()));
-        return leaderPresent ? 2 : 0;
+    /** Attacker takes one hit per defender morale pass (FIERCE_SHOCK trait). */
+    private void applyShockRisk(Unit attacker, List<Integer> passed, List<GameEvent> events) {
+        if (!unitHasSsrEffect(attacker, "HIT_PER_DEFENDER_MORALE_PASS")) return;
+        for (int ignored : passed) {
+            if (attacker.alive()) applyHit(attacker, state.scenario().otherSide(attacker.side()), events);
+        }
+    }
+
+    /** TENACITY trait: D6=1 keeps the unit at MP 1 instead of elimination. */
+    private boolean tenacitySaves(Unit unit, List<GameEvent> events) {
+        if (!unitHasSsrEffect(unit, "TENACITY")) return false;
+        int die = dice.rollD6();
+        boolean survived = die == 1;
+        events.add(new GameEvent.SurvivalRoll(unit.id(), die, survived));
+        if (survived) unit.setMp(1);
+        return survived;
     }
 
     private void requireMobile(Unit unit, String action) {
@@ -670,7 +626,7 @@ public final class Engine {
     }
 
     private int effectiveCost(String action, Unit unit) {
-        // CAP cost may depend on unit type (Close Combat: 3 for MI/Infantry, else 2).
+        // CAP cost may depend on unit type (Close Combat: 3 for GR/Infantry, else 2).
         int cost = unit == null
                 ? state.charts().requireActionCap(action)
                 : state.charts().requireActionCap(action, unit.type());
@@ -683,13 +639,15 @@ public final class Engine {
                 }
             }
         }
-        if (unit != null && action.equals("CLOSE")) {
-            // Ga Pa (Sweden) and Improved Bayonet Doctrine (France from
-            // 1693) initiate Close Combat for 2 CAP.
-            if (natIs(unit, "SWEDEN", "GA_PA")) cost = Math.min(cost, 2);
-            if (unit.unitClass() == UnitClass.INFANTRY
-                    && natIs(unit, "FRANCE", "IMPROVED_BAYONET_DOCTRINE")
-                    && franceImprovedBayonet()) cost = Math.min(cost, 2);
+        if (unit != null) {
+            // CAP_COST_AT_MOST scenario traits (e.g. shock doctrines).
+            for (SsrEffect e : ssrEffects(unit.side())) {
+                if (e.def().effectCode().equals("CAP_COST_AT_MOST")
+                        && e.def().param(0).equals(action)
+                        && ssrAppliesTo(e, e.def().param(2), unit)) {
+                    cost = Math.min(cost, e.def().intParam(1));
+                }
+            }
         }
         if (unit != null && state.capReductionUnitId() != null && state.capReductionUnitId() == unit.id()) {
             cost = Math.max(0, cost - 1);
@@ -710,7 +668,6 @@ public final class Engine {
         if (command instanceof Command.Skirmish c) return effectiveCost("SKIRMISH", state.unitById(c.unitId()));
         if (command instanceof Command.CloseCombat c) return effectiveCost("CLOSE", state.unitById(c.unitId()));
         if (command instanceof Command.Charge c) return effectiveCost("CHARGE", state.unitById(c.unitId()));
-        if (command instanceof Command.HighlandMove) return 4;
         if (command instanceof Command.MoveLeader) return 0;
         if (command instanceof Command.MoveBaggage) return state.charts().requireActionCap("BAGGAGE_MOVE");
         if (command instanceof Command.Rally c) {
@@ -742,7 +699,7 @@ public final class Engine {
                 .mapToInt(Leader::rating).max().orElse(0);
         int drm = extraDrm + (unit.type() == UnitType.EL ? -1 : 0);
         int effectiveMp = (effectiveMpOverride != null ? effectiveMpOverride : unit.mp())
-                + terrainBonus + leaderBonus + charismaticLeadershipBonus(unit);
+                + terrainBonus + leaderBonus;
         int passes = 0;
         for (int die = 1; die <= 6; die++) {
             if (die != 6 && die + drm <= effectiveMp) passes++;
@@ -769,14 +726,6 @@ public final class Engine {
                     "Not enough CAP for " + action + " (needs " + cost + ", has " + state.capAvailable() + ")");
         }
         state.setCapAvailable(state.capAvailable() - cost);
-        if (unit != null && action.equals("CLOSE")) {
-            // Ga Pa (Sweden) and Improved Bayonet Doctrine (France from
-            // 1693) initiate Close Combat for 2 CAP.
-            if (natIs(unit, "SWEDEN", "GA_PA")) cost = Math.min(cost, 2);
-            if (unit.unitClass() == UnitClass.INFANTRY
-                    && natIs(unit, "FRANCE", "IMPROVED_BAYONET_DOCTRINE")
-                    && franceImprovedBayonet()) cost = Math.min(cost, 2);
-        }
         if (unit != null && state.capReductionUnitId() != null && state.capReductionUnitId() == unit.id()) {
             state.setCapReductionUnitId(null);
         }
@@ -1128,12 +1077,6 @@ public final class Engine {
      */
     private void executeMoveSteps(Unit unit, List<Hex> path, List<GameEvent> events,
                                   Hex chargeTarget, Hex skirmishFireTarget) {
-        executeMoveSteps(unit, path, events, chargeTarget, skirmishFireTarget, List.of());
-    }
-
-    private void executeMoveSteps(Unit unit, List<Hex> path, List<GameEvent> events,
-                                  Hex chargeTarget, Hex skirmishFireTarget,
-                                  List<String> highlandRemaining) {
         Hex from = unit.hex();
         List<Hex> walked = new ArrayList<>();
         for (int i = 0; i < path.size(); i++) {
@@ -1152,7 +1095,7 @@ public final class Engine {
                 for (Leader leader : loneLeaders) {
                     List<Hex> rest = path.subList(i + 1, path.size());
                     if (!placeLoneLeader(leader, events, unit.id(), null, rest, null, null,
-                            chargeTarget, skirmishFireTarget, null, highlandRemaining)) {
+                            chargeTarget, skirmishFireTarget, null)) {
                         events.add(new GameEvent.UnitMoved(unit.id(), from, walked));
                         return; // paused on placement tie
                     }
@@ -1164,7 +1107,7 @@ public final class Engine {
             if (ambusher != null) {
                 events.add(new GameEvent.UnitMoved(unit.id(), from, walked));
                 setPending(new PendingDecision.AmbushOffer(ambusher.side(), ambusher.id(), unit.id(),
-                        rest, chargeTarget, skirmishFireTarget, highlandRemaining), events);
+                        rest, chargeTarget, skirmishFireTarget), events);
                 return;
             }
         }
@@ -1172,7 +1115,6 @@ public final class Engine {
         if (!unit.alive()) return;
         if (chargeTarget != null) beginChargeReactions(unit, chargeTarget, events);
         else if (skirmishFireTarget != null) beginSkirmishFire(unit, skirmishFireTarget, events);
-        else if (!highlandRemaining.isEmpty()) executeHighlandMoves(highlandRemaining, events);
     }
 
     /**
@@ -1199,7 +1141,7 @@ public final class Engine {
                 .anyMatch(rule -> rule.matches(unit, state.turn()));
     }
 
-    /** Light Footman (not Militia) or Hussar in Woods/Hill/Swamp adjacent to the mover, once per turn. */
+    /** Light Footman or Hussar in Woods/Hill/Swamp adjacent to the mover, once per turn. */
     private Unit ambushCandidate(Unit mover) {
         // Ambush rolls Close Combat dice: a Fortified City hex cannot be targeted.
         if (fortifiedAgainstCloseOrCharge(mover.hex())) return null;
@@ -1209,10 +1151,10 @@ public final class Engine {
             for (Unit u : state.aliveUnitsAt(n)) {
                 if (u.side().equals(mover.side())) continue;
                 if (state.ambushUsedThisTurn().contains(u.id())) continue;
-                boolean qualified = (u.unitClass() == UnitClass.LIGHT_FOOTMEN && u.type() != UnitType.MI)
+                boolean qualified = u.unitClass() == UnitClass.LIGHT_FOOTMEN
                         || u.type() == UnitType.HU
                         // ambush-achieved also makes matching units eligible
-                        // ambushers for its duration (militia ambushers, who
+                        // ambushers for its duration (e.g. Green infantry, who
                         // normally cannot ambush at all); qualifying terrain,
                         // adjacency and once-per-turn still apply.
                         || ambushAchieved(u);
@@ -1238,16 +1180,6 @@ public final class Engine {
                                     Contexts.CombatContext afterPlacement, Contexts.CloseContext closeAfter,
                                     Hex chargeTargetAfterMove, Hex skirmishFireTargetAfterMove,
                                     Contexts.RetreatContext retreatAfter) {
-        return placeLoneLeader(leader, events, advanceUnitId, advanceInto, remainingMovePath,
-                afterPlacement, closeAfter, chargeTargetAfterMove, skirmishFireTargetAfterMove,
-                retreatAfter, List.of());
-    }
-    private boolean placeLoneLeader(Leader leader, List<GameEvent> events,
-                                    Integer advanceUnitId, Hex advanceInto, List<Hex> remainingMovePath,
-                                    Contexts.CombatContext afterPlacement, Contexts.CloseContext closeAfter,
-                                    Hex chargeTargetAfterMove, Hex skirmishFireTargetAfterMove,
-                                    Contexts.RetreatContext retreatAfter,
-                                    List<String> highlandRemaining) {
         Map<Hex, Integer> distByHex = new HashMap<>();
         for (Unit u : state.units()) {
             if (u.alive() && u.side().equals(leader.side())) {
@@ -1267,8 +1199,7 @@ public final class Engine {
         }
         setPending(new PendingDecision.LeaderPlacementTie(leader.side(), leader.id(), candidates,
                 advanceUnitId, advanceInto, remainingMovePath, afterPlacement, closeAfter,
-                chargeTargetAfterMove, skirmishFireTargetAfterMove, retreatAfter,
-                highlandRemaining), events);
+                chargeTargetAfterMove, skirmishFireTargetAfterMove, retreatAfter), events);
         return false;
     }
 
@@ -1583,7 +1514,7 @@ public final class Engine {
         int die = dice.rollD6();
         int modified = die + modifiers.stream().mapToInt(GameEvent.Modifier::value).sum();
         int effectiveMp = (effectiveMpOverride != null ? effectiveMpOverride : unit.mp()) + terrainBonus + leaderBonus
-                + charismaticLeadershipBonus(unit);
+               ;
         boolean passed = die != 6 && modified <= effectiveMp;
         events.add(new GameEvent.MoraleCheck(unit.id(), die, modifiers, modified, effectiveMp, passed, reason));
         return new MoraleResult(passed, die, modified, effectiveMp);
@@ -1601,7 +1532,7 @@ public final class Engine {
             int d = HexGrid.distance(attacker.hex(), e.hex());
             if (d < 1 || d > 3) continue;
             // Blank chart cell at this range: the unit cannot fire that far.
-            if (state.charts().battleCellOrNull(state.scenario().chart(), attacker.type(),
+            if (state.charts().battleCellOrNull(attacker.type(),
                     CombatKind.fireAtRange(d)) == null) continue;
             if (!hasLineOfSight(attacker.hex(), e.hex())) continue;
             distByHex.put(e.hex(), d);
@@ -1665,230 +1596,18 @@ public final class Engine {
             return;
         }
         int range = HexGrid.distance(attacker.hex(), targetHex);
-        if (range == 1 && attacker.unitClass() != UnitClass.CANNONS
-                && (state.optionalRules().combatAtR1() || state.optionalRules().retreatInR1Fire())) {
-            beginR1Fire(attacker, targetHex, skirmishMoveAfter, events);
-            return;
-        }
         Contexts.AfterHits after = skirmishMoveAfter != null
                 ? Contexts.AfterHits.SKIRMISH_MOVE : Contexts.AfterHits.FIRE_ADVANCE;
         rollCombatDice(attacker, CombatKind.fireAtRange(range), targetHex, after, null, skirmishMoveAfter, events);
     }
 
-    // ------------------------------------------ optional close-range fire rules
-
-    private List<Unit> r1ReturnUnits(Unit attacker, Hex targetHex) {
-        List<Unit> defenders = state.aliveUnitsAt(targetHex).stream()
-                .filter(u -> !u.side().equals(attacker.side()))
-                .filter(this::canDefensiveFire).toList();
-        boolean attackerCovered = (attacker.type() == UnitType.NT || attacker.type() == UnitType.SK)
-                && (state.terrainAt(attacker.hex()) == TerrainType.SWAMP
-                        || state.terrainAt(attacker.hex()) == TerrainType.WOODS
-                        || state.terrainAt(attacker.hex()) == TerrainType.HILL
-                        || state.terrainAt(attacker.hex()) == TerrainType.TOWN);
-        if (attackerCovered) {
-            defenders = defenders.stream().filter(u -> u.type() == UnitType.NT
-                    || u.type() == UnitType.SK || u.type() == UnitType.HU).toList();
-        }
-        return defenders;
-    }
-
-    private int randomizedR1Modifier(String nationality) {
-        return switch (nationality) {
-            case "BRITAIN", "NETHERLANDS", "PRUSSIA" -> 1;
-            case "AUSTRIA", "DENMARK", "FRANCE", "SAVOY", "SAXONY" -> 0;
-            case "BAVARIA", "GERMANY", "JACOBITE", "POLAND", "SPAIN", "SWEDEN" -> -1;
-            case "PORTUGAL", "REBEL", "RUSSIA", "TURKEY" -> -2;
-            default -> 0;
-        };
-    }
-
-    private void beginR1Fire(Unit attacker, Hex targetHex, List<Hex> skirmishMoveAfter,
-                             List<GameEvent> events) {
-        List<Unit> defenders = state.optionalRules().combatAtR1()
-                ? r1ReturnUnits(attacker, targetHex) : List.of();
-        if (defenders.isEmpty()) {
-            // No return fire (or Retreat-only): attacker fires, natural-0
-            // retreat handled by the exchange continuation.
-            Contexts.R1Exchange exchange = new Contexts.R1Exchange(attacker.id(), targetHex,
-                    skirmishMoveAfter, false, 0, List.of(), 0, List.of(), List.of(), List.of());
-            rollCombatDice(attacker, CombatKind.FIRE1, targetHex, Contexts.AfterHits.R1_EXCHANGE,
-                    null, skirmishMoveAfter, null, null, null, 0, exchange, List.of(), events);
-            return;
-        }
-        if (state.optionalRules().randomizedCombatAtR1()) {
-            int attackerRoll = dice.rollD6() + randomizedR1Modifier(attacker.nationality());
-            int defenderMod = defenders.stream().map(Unit::nationality).distinct()
-                    .mapToInt(this::randomizedR1Modifier).sum();
-            int defenderRoll = dice.rollD6() + defenderMod;
-            boolean defenderFirst = defenderRoll >= attackerRoll; // tie: inactive first
-            events.add(new GameEvent.R1OrderRolled(attackerRoll, defenderRoll, defenderFirst));
-            startR1Exchange(attacker, targetHex, skirmishMoveAfter, defenderFirst, events);
-        } else {
-            Side defenderSide = defenders.get(0).side();
-            setPending(new PendingDecision.R1FireOrder(defenderSide, attacker.id(), targetHex,
-                    skirmishMoveAfter), events);
-        }
-    }
-
-    private void startR1Exchange(Unit attacker, Hex targetHex, List<Hex> skirmishMoveAfter,
-                                 boolean defenderFirst, List<GameEvent> events) {
-        List<Integer> queue = defenderFirst
-                ? r1ReturnUnits(attacker, targetHex).stream().map(Unit::id).toList()
-                : List.of();
-        Contexts.R1Exchange exchange = new Contexts.R1Exchange(attacker.id(), targetHex,
-                skirmishMoveAfter, defenderFirst, 0, queue, 0, List.of(), List.of(), List.of());
-        fireR1Stage(exchange, events);
-    }
-
-    /** Fires the next pool in the current R1 stage, or advances the stage. */
-    private void fireR1Stage(Contexts.R1Exchange exchange, List<GameEvent> events) {
-        Unit attacker = state.unitById(exchange.attackerUnitId());
-        boolean defenderStage = exchange.stage() == 0 ? exchange.defenderFirst()
-                : exchange.stage() == 1 && !exchange.defenderFirst();
-        if (exchange.stage() >= 2) { beginR1Retreats(exchange, events); return; }
-        if (defenderStage) {
-            List<Integer> queue = new ArrayList<>(exchange.queue());
-            while (!queue.isEmpty()) {
-                int defenderId = queue.remove(0);
-                Unit defender = state.unitById(defenderId);
-                if (!defender.alive() || !defender.hex().equals(exchange.targetHex())
-                        || !attacker.alive() || !canDefensiveFire(defender)) continue;
-                Contexts.R1Exchange next = exchange.withStageQueueHits(
-                        exchange.stage(), queue, exchange.hitsThisStage());
-                int drm = exchange.stage() == 1 ? 1 : 0;
-                rollCombatDice(defender, CombatKind.FIRE1, attacker.hex(),
-                        Contexts.AfterHits.R1_EXCHANGE, null, null, null, null, null,
-                        drm, next, List.of(), events);
-                return;
-            }
-            advanceR1Stage(exchange, events);
-            return;
-        }
-        // Attacker stage.
-        if (!attacker.alive()) { advanceR1Stage(exchange, events); return; }
-        int drm = exchange.stage() == 1 ? 1 : 0;
-        rollCombatDice(attacker, CombatKind.FIRE1, exchange.targetHex(),
-                Contexts.AfterHits.R1_EXCHANGE, null, exchange.skirmishMoveAfter(),
-                null, null, null, drm, exchange, List.of(), events);
-    }
-
-    private void advanceR1Stage(Contexts.R1Exchange exchange, List<GameEvent> events) {
-        if (exchange.stage() == 0) {
-            if (exchange.hitsThisStage() >= 2 || !state.optionalRules().combatAtR1()) {
-                beginR1Retreats(exchange.withStageQueueHits(2, List.of(), 0), events);
-                return;
-            }
-            Unit attacker = state.unitById(exchange.attackerUnitId());
-            List<Integer> queue = exchange.defenderFirst() ? List.of()
-                    : r1ReturnUnits(attacker, exchange.targetHex()).stream().map(Unit::id).toList();
-            if (!exchange.defenderFirst() && queue.isEmpty()) {
-                beginR1Retreats(exchange.withStageQueueHits(2, List.of(), 0), events);
-                return;
-            }
-            fireR1Stage(exchange.withStageQueueHits(1, queue, 0), events);
-        } else {
-            beginR1Retreats(exchange.withStageQueueHits(2, List.of(), 0), events);
-        }
-    }
-
-    private void continueR1Exchange(Contexts.CombatContext ctx, List<GameEvent> events) {
-        Contexts.R1Exchange exchange = ctx.r1();
-        if (exchange == null) return;
-        // Hits inflicted by this pool = allocated hits (remainingHits is 0
-        // here; the pool size was carried as the context's initial hits,
-        // reconstructed from DiceRolled in the log is fragile, so the
-        // exchange tracks via ctx: hits allocated = initial - remaining,
-        // but initial is lost. Instead fireR1Stage pools are single-unit
-        // and allocateHits consumed ctx.remainingHits from the rolled
-        // total; we stored that total in the context before allocation
-        // via withRemainingHits(0) only. See note in rollCombatDice:
-        // R1 pools pass hits through exchange.hitsThisStage accumulation
-        // in allocateHits completion below.
-        int poolHits = ctx.r1PoolHits();
-        exchange = exchange.withStageQueueHits(exchange.stage(), exchange.queue(),
-                exchange.hitsThisStage() + poolHits);
-        if (ctx.naturalZeroRolled() && state.optionalRules().retreatInR1Fire()) {
-            exchange = exchange.withZero(ctx.attackerUnitId(), exchange.stage() == 0);
-        }
-        // More defender pools queued in this stage?
-        boolean defenderStage = exchange.stage() == 0 ? exchange.defenderFirst()
-                : exchange.stage() == 1 && !exchange.defenderFirst();
-        if (defenderStage && !exchange.queue().isEmpty()) {
-            fireR1Stage(exchange, events);
-        } else {
-            advanceR1Stage(exchange, events);
-        }
-    }
-
-    private void beginR1Retreats(Contexts.R1Exchange exchange, List<GameEvent> events) {
-        List<Integer> retreats = List.of();
-        if (state.optionalRules().retreatInR1Fire()) {
-            retreats = !exchange.zeroUnitsFirst().isEmpty()
-                    ? exchange.zeroUnitsFirst() : exchange.zeroUnitsSecond();
-        }
-        continueR1Retreats(exchange.withStageQueueHits(2, List.of(), 0)
-                .withRetreatQueue(retreats), events);
-    }
-
-    private void continueR1Retreats(Contexts.R1Exchange exchange, List<GameEvent> events) {
-        List<Integer> queue = new ArrayList<>(exchange.retreatQueue());
-        while (!queue.isEmpty()) {
-            int unitId = queue.remove(0);
-            Unit unit = state.unitById(unitId);
-            if (!unit.alive()) continue;
-            Unit attacker = state.unitById(exchange.attackerUnitId());
-            Hex awayFrom = unit.id() == attacker.id() ? exchange.targetHex() : attacker.hex();
-            if (!HexGrid.adjacent(unit.hex(), awayFrom)) continue;
-            Contexts.R1Exchange next = exchange.withRetreatQueue(queue);
-            Contexts.RetreatContext ctx = Contexts.RetreatContext.start(
-                    attacker.id(), awayFrom, false, null, null, null).withR1After(next);
-            List<RetreatOption> options = retreatOptions(unit, awayFrom,
-                    List.of(unit.id()), List.of(unit.hex()), 0);
-            if (options.isEmpty()) {
-                applyHit(unit, state.scenario().otherSide(unit.side()), events);
-                continueR1Retreats(next, events);
-                return;
-            }
-            offerRetreatOptions(ctx, unit, options, events);
-            return;
-        }
-        finishR1Exchange(exchange, events);
-    }
-
-    private void finishR1Exchange(Contexts.R1Exchange exchange, List<GameEvent> events) {
-        Unit attacker = state.unitById(exchange.attackerUnitId());
-        if (exchange.skirmishMoveAfter() != null && !exchange.skirmishMoveAfter().isEmpty()) {
-            if (attacker.alive()) executeMoveSteps(attacker, exchange.skirmishMoveAfter(), events);
-            return;
-        }
-        // R1 advance offer, as normal fire.
-        if (attacker.alive() && attacker.unitClass() != UnitClass.CANNONS
-                && HexGrid.distance(attacker.hex(), exchange.targetHex()) == 1
-                && state.aliveUnitsAt(exchange.targetHex()).isEmpty()
-                && crossingProblem(attacker.hex(), attacker.impassableEntryHex(),
-                        exchange.targetHex()) == null) {
-            setPending(new PendingDecision.AdvanceChoice(attacker.side(), attacker.id(),
-                    exchange.targetHex()), events);
-        } else {
-            for (Leader leader : state.aliveLeadersAt(exchange.targetHex())) {
-                if (state.aliveUnitsAt(exchange.targetHex()).stream()
-                        .noneMatch(u -> u.side().equals(leader.side()))) {
-                    placeLoneLeader(leader, events, null, null, List.of());
-                    if (state.pending() != null) return;
-                }
-            }
-        }
-    }
-
-
     private void skirmish(Command.Skirmish c, List<GameEvent> events) {
         Unit unit = requireActiveUnit(c.unitId());
-        boolean skirmishEligible = unit.type() == UnitType.SK || unit.type() == UnitType.IR
-                || unit.type() == UnitType.HL || unit.unitClass() == UnitClass.HORSEMEN;
+        boolean skirmishEligible = unit.type() == UnitType.SK
+                || unit.unitClass() == UnitClass.HORSEMEN;
         if (!skirmishEligible) {
             throw new Exceptions.IllegalCommandException(
-                    "Skirmish action is only for SK/IR/HL/Horsemen (Actions Table)");
+                    "Skirmish action is only for SK/Horsemen (Actions Table)");
         }
         if (c.path().size() > 1) {
             throw new Exceptions.IllegalCommandException("Skirmish move is at most 1 hex");
@@ -1935,8 +1654,8 @@ public final class Engine {
     /**
      * Charge (rulebook Charge Combat + Charge Sequencing): move adjacent to the
      * target (may trigger Ambush), then both defenders morale-check as needed,
-     * Defensive Fire, Withdraw, attacker dice (simultaneous with Counter-charge
-     * or Highlander), Retreat, mandatory advance if the hex is vacated.
+     * Defensive Fire, Withdraw, attacker dice (simultaneous with a
+     * Counter-charge), Retreat, mandatory advance if the hex is vacated.
      */
     private void charge(Command.Charge c, List<GameEvent> events) {
         Unit unit = requireActiveUnit(c.unitId());
@@ -1945,8 +1664,8 @@ public final class Engine {
             throw new Exceptions.IllegalCommandException(
                     "Fortified City hex " + c.targetHex() + " cannot be targeted by Charge");
         }
-        if (unit.unitClass() != UnitClass.HORSEMEN && unit.type() != UnitType.HL) {
-            throw new Exceptions.IllegalCommandException("Only Horsemen and Highlanders may charge");
+        if (unit.unitClass() != UnitClass.HORSEMEN) {
+            throw new Exceptions.IllegalCommandException("Only Horsemen may charge");
         }
         for (Hex n : HexGrid.neighbors(unit.hex())) {
             if (state.aliveUnitsAt(n).stream().anyMatch(u -> !u.side().equals(unit.side()))) {
@@ -1959,7 +1678,7 @@ public final class Engine {
         if (!hasLineOfSight(unit.hex(), c.targetHex())) {
             throw new Exceptions.IllegalCommandException("Charge requires line of sight to the target");
         }
-        int chargeRange = state.charts().requireChargeRange(state.scenario().chart(), unit.type());
+        int chargeRange = state.charts().requireChargeRange(unit.type());
         if (c.path().isEmpty() || c.path().size() > chargeRange) {
             throw new Exceptions.IllegalCommandException(
                     "Charge path must traverse 1.." + chargeRange + " hexes to become adjacent");
@@ -1991,7 +1710,7 @@ public final class Engine {
         previewCombat(unit, CombatKind.CHARGE, c.targetHex());
         payCap("CHARGE", unit);
         unit.setActedThisTurn(true);
-        if (unit.type() == UnitType.CV && natIs(unit, "SPAIN", "UNWIELDY_CAVALRY")) {
+        if (unitHasSsrEffect(unit, "UNWIELDY_CHARGE")) {
             if (!moraleCheck(unit, "unwieldy cavalry charge", null, c.targetHex(), events)) {
                 applyHit(unit, state.scenario().otherSide(unit.side()), events);
                 if (!unit.alive()) return;
@@ -2015,16 +1734,11 @@ public final class Engine {
         continueChargeChoices(charge, events);
     }
 
-    /** Highlander and Horsemen defenders choose their reaction before morale checks. */
+    /** Horsemen defenders choose their reaction before morale checks. */
     private void continueChargeChoices(Contexts.ChargeContext charge, List<GameEvent> events) {
         for (int defenderId : charge.defenderUnitIds()) {
             Unit defender = state.unitById(defenderId);
             if (!defender.alive() || charge.choiceFor(defenderId) != null) continue;
-            if (defender.type() == UnitType.HL) {
-                setPending(new PendingDecision.ChargeReaction(defender.side(), defenderId,
-                        List.of("Stand (defensive fire + simultaneous dice)", "Withdraw"), charge), events);
-                return;
-            }
             if (defender.unitClass() == UnitClass.HORSEMEN) {
                 setPending(new PendingDecision.ChargeReaction(defender.side(), defenderId,
                         List.of("Withdraw", "Counter-charge"), charge), events);
@@ -2051,23 +1765,7 @@ public final class Engine {
                         passed.add(defenderId); defensive.add(defenderId);
                     } else failed.add(defenderId);
                 }
-                case LIGHT_FOOTMEN -> {
-                    if (defender.type() == UnitType.HL) {
-                        boolean ok = moraleCheck(defender, "charge reaction", 4, attacker.hex(), events);
-                        if ("WITHDRAW".equals(choice)) {
-                            if (ok) { passed.add(defenderId); withdraw.add(defenderId); }
-                            else failed.add(defenderId);
-                        } else {
-                            // Standing Highlander: defensive fire if morale passed,
-                            // simultaneous dice (hits only on 7+) either way.
-                            simultaneous = defenderId;
-                            if (ok) { passed.add(defenderId); defensive.add(defenderId); }
-                            else failed.add(defenderId);
-                        }
-                    } else {
-                        failed.add(defenderId); // automatically fails, no roll
-                    }
-                }
+                case LIGHT_FOOTMEN -> failed.add(defenderId); // automatically fails, no roll
                 case CANNONS -> failed.add(defenderId); // automatically fails, no roll
                 case HORSEMEN -> {
                     Integer effectiveMp = (defender.type() == UnitType.DR || defender.type() == UnitType.HU) ? 4 : null;
@@ -2075,7 +1773,7 @@ public final class Engine {
                     if ("WITHDRAW".equals(choice)) {
                         if (defender.type() == UnitType.DR) drm.add(new GameEvent.Modifier("Dragoon withdraw", -1));
                         if (defender.type() == UnitType.HU) drm.add(new GameEvent.Modifier("Hussar withdraw", -2));
-                        drm.addAll(withdrawNatModifiers(defender));
+                        drm.addAll(withdrawTraitModifiers(defender));
                     }
                     MoraleResult result = moraleCheckDetailed(defender,
                             "WITHDRAW".equals(choice) ? "withdraw from charge" : "counter-charge",
@@ -2096,13 +1794,7 @@ public final class Engine {
                 }
             }
         }
-        // Turkish Fierce Charge: 1 automatic hit each time an opponent
-        // passes a morale check induced by the charge.
-        if (natIs(attacker, "TURKEY", "FIERCE_CHARGE")) {
-            for (int ignored : passed) {
-                if (attacker.alive()) applyHit(attacker, state.scenario().otherSide(attacker.side()), events);
-            }
-        }
+        applyShockRisk(attacker, passed, events);
         Contexts.ChargeContext next = new Contexts.ChargeContext(charge.attackerUnitId(), charge.targetHex(),
                 charge.defenderUnitIds(), charge.choices(), passed, failed, defensive, withdraw,
                 List.of(), simultaneous, Contexts.ChargePhase.DEFENSIVE_FIRE);
@@ -2149,16 +1841,9 @@ public final class Engine {
         if (charge.simultaneousUnitId() != null) {
             Unit partner = state.unitById(charge.simultaneousUnitId());
             if (partner.alive() && partner.hex().equals(charge.targetHex())) {
-                if (partner.type() == UnitType.HL) {
-                    // Highlander simultaneous dice hit only on 7+.
-                    rollSimultaneous(attacker, CombatKind.CHARGE, charge.targetHex(),
-                            partner, CombatKind.CLOSE, attacker.hex(), 7,
-                            Contexts.AfterHits.CHARGE_RETREATS, null, next, events);
-                } else {
-                    rollSimultaneous(attacker, CombatKind.CHARGE, charge.targetHex(),
-                            partner, CombatKind.CHARGE, attacker.hex(), null,
-                            Contexts.AfterHits.CHARGE_RETREATS, null, next, events);
-                }
+                rollSimultaneous(attacker, CombatKind.CHARGE, charge.targetHex(),
+                        partner, CombatKind.CHARGE, attacker.hex(), null,
+                        Contexts.AfterHits.CHARGE_RETREATS, null, next, events);
                 return;
             }
         }
@@ -2289,7 +1974,7 @@ public final class Engine {
      * that combat). There is no Defensive Fire chart column: DEFENSIVE resolves
      * through the FIRE1 (R1) cell, keeping kind DEFENSIVE for SSR scope checks.
      * Dice-count rules: chart base; MP 1 -> 2 dice; Infantry MP 1-2 -> 2;
-     * Highlander exempt from the MP adjustment; Elite +1 at R1 (incl. Defensive
+     * Elite +1 at R1 (incl. Defensive
      * Fire) and Close; SSR dice deltas; then the blue-cell maxDice cap, floor 0.
      * DRM: R1/Close/Charge use Combat In of the target hex; R2/R3 net Combat Out
      * of the firer hex with Combat In of the target; Defensive Fire uses Combat
@@ -2299,78 +1984,41 @@ public final class Engine {
      */
     private CombatPreview previewCombat(Unit attacker, CombatKind kind, Hex targetHex,
                                         Integer thresholdFloor, Hex fromHex) {
-        return previewCombat(attacker, kind, targetHex, thresholdFloor, fromHex, 0);
-    }
-
-    private CombatPreview previewCombat(Unit attacker, CombatKind kind, Hex targetHex,
-                                        Integer thresholdFloor, Hex fromHex, int extraDrm) {
-        ChartKind chart = state.scenario().chart();
         CombatKind cellKind = kind == CombatKind.DEFENSIVE ? CombatKind.FIRE1 : kind;
-        // Russian Dragoon Fire: DR use the Line Infantry row at R1-R2.
+        // CHART_ROW scenario traits (e.g. dragoons firing as line infantry).
         UnitType cellType = attacker.type();
-        if (attacker.type() == UnitType.DR && natIs(attacker, "RUSSIA", "DRAGOON_FIRE")
-                && (kind == CombatKind.FIRE1 || kind == CombatKind.FIRE2 || kind == CombatKind.DEFENSIVE)) {
-            cellType = UnitType.LI;
+        for (SsrEffect e : ssrEffects(attacker.side())) {
+            if (e.def().effectCode().equals("CHART_ROW")
+                    && ssrAppliesTo(e, e.def().param(0), attacker)
+                    && ChartData.SsrDef.kindsMatch(e.def().param(2), kind)) {
+                cellType = UnitType.fromCode(e.def().param(1));
+            }
         }
-        ChartData.BattleCell cell = state.charts().battleCellOrNull(chart, cellType, cellKind);
+        ChartData.BattleCell cell = state.charts().battleCellOrNull(cellType, cellKind);
         if (cell == null) {
             throw new Exceptions.IllegalCommandException(
-                    attacker.type().code() + " cannot perform " + kind + " on the " + chart
-                            + " chart (blank chart cell)");
+                    attacker.type().code() + " cannot perform " + kind
+                            + " (blank battle-table cell)");
         }
-        int chartThreshold = cell.requireThreshold(chart, cellType, cellKind);
+        int chartThreshold = cell.requireThreshold(cellType, cellKind);
         int threshold = chartThreshold;
         if (thresholdFloor != null) threshold = Math.max(threshold, thresholdFloor);
-        int chartDice = cell.requireDice(chart, cellType, cellKind);
+        int chartDice = cell.requireDice(cellType, cellKind);
         int diceCount = chartDice;
         List<GameEvent.Modifier> diceModifiers = new ArrayList<>();
 
-        if (attacker.type() != UnitType.HL) {
-            if (attacker.mp() == 1 || (attacker.unitClass() == UnitClass.INFANTRY && attacker.mp() == 2)) {
-                int reduced = Math.min(diceCount, 2);
-                if (reduced != diceCount) {
-                    diceModifiers.add(new GameEvent.Modifier(
-                            "Reduced MP (" + attacker.mp() + " MP)", reduced - diceCount));
-                    diceCount = reduced;
-                }
+        if (attacker.mp() == 1 || (attacker.unitClass() == UnitClass.INFANTRY && attacker.mp() == 2)) {
+            int reduced = Math.min(diceCount, 2);
+            if (reduced != diceCount) {
+                diceModifiers.add(new GameEvent.Modifier(
+                        "Reduced MP (" + attacker.mp() + " MP)", reduced - diceCount));
+                diceCount = reduced;
             }
         }
         if (attacker.type() == UnitType.EL && (kind == CombatKind.FIRE1
                 || kind == CombatKind.DEFENSIVE || kind == CombatKind.CLOSE)) {
             diceCount += 1;
             diceModifiers.add(new GameEvent.Modifier("Elite Infantry", 1));
-        }
-        // Optional Nationality Rules dice adjustments.
-        if (state.optionalRules().nationalityRules()) {
-            if (kind == CombatKind.CLOSE && attacker.unitClass() == UnitClass.INFANTRY) {
-                if (natIs(attacker, "BAVARIA", "BAYONET_DOCTRINE")
-                        || natIs(attacker, "BRITAIN", "BAYONET_DOCTRINE")
-                        || natIs(attacker, "SPAIN", "BAYONET_DOCTRINE")) {
-                    diceCount += 1;
-                    diceModifiers.add(new GameEvent.Modifier("Bayonet Doctrine (nationality)", 1));
-                } else if (natIs(attacker, "FRANCE", "IMPROVED_BAYONET_DOCTRINE")
-                        && franceImprovedBayonet()) {
-                    diceCount += 1;
-                    diceModifiers.add(new GameEvent.Modifier("Improved Bayonet Doctrine (nationality)", 1));
-                }
-            }
-            if ((kind == CombatKind.CLOSE || kind == CombatKind.CHARGE)
-                    && natIs(attacker, "SWEDEN", "GA_PA")) {
-                diceCount += 1;
-                diceModifiers.add(new GameEvent.Modifier("Ga Pa (nationality)", 1));
-            }
-            if ((kind == CombatKind.CLOSE || kind == CombatKind.CHARGE)
-                    && natIs(attacker, "TURKEY", "FIERCE_CHARGE")) {
-                diceCount += 1;
-                diceModifiers.add(new GameEvent.Modifier("Fierce Charge (nationality)", 1));
-            }
-            if (kind == CombatKind.CHARGE && attacker.unitClass() == UnitClass.HORSEMEN
-                    && state.aliveUnitsAt(targetHex).stream().anyMatch(u ->
-                            u.unitClass() == UnitClass.INFANTRY
-                                    && natIs(u, "FRANCE", "LIMITED_FORMATION"))) {
-                diceCount -= 1;
-                diceModifiers.add(new GameEvent.Modifier("French Limited Formation (nationality)", -1));
-            }
         }
         TerrainType targetTerrain = state.terrainAt(targetHex);
         TerrainType attackerTerrain = state.terrainAt(fromHex);
@@ -2384,10 +2032,6 @@ public final class Engine {
                     if (ChartData.SsrDef.kindsMatch(def.param(2), kind)
                             && ssrAppliesTo(e, def.param(1), attacker)
                             && ssrConditionsMet(e, attacker, attackerTerrain, targetTerrain)
-                            && !(def.name().equals("VOLLEY_FIRE")
-                                    && state.aliveUnitsAt(targetHex).stream().anyMatch(u ->
-                                            u.type() == UnitType.HL
-                                                    && natIs(u, "JACOBITE", "HIGHLAND_TACTICS_VS_VOLLEY")))
                             && def.intParam(0) != 0) {
                         diceCount += def.intParam(0);
                         diceModifiers.add(new GameEvent.Modifier(def.name(), def.intParam(0)));
@@ -2412,7 +2056,10 @@ public final class Engine {
                     }
                 }
                 case "TARGET_DICE_DELTA", "NO_CLEAR_CHARGE_BONUS", "NO_FLANK_DIE",
-                     "NO_CLOSE_OR_CHARGE_INTO", "MOVE_CAP_COST", "RETREAT_DESTROYS" -> {
+                     "NO_CLOSE_OR_CHARGE_INTO", "MOVE_CAP_COST", "RETREAT_DESTROYS",
+                     "WITHDRAW_DRM", "CAP_COST_AT_MOST", "TENACITY", "CHART_ROW",
+                     "AUTO_RETREAT_FROM_INFANTRY_CLOSE", "UNWIELDY_CHARGE",
+                     "HIT_PER_DEFENDER_MORALE_PASS" -> {
                     // Target-side or non-combat effects, handled elsewhere.
                 }
                 default -> throw new Exceptions.UnknownDataException(
@@ -2447,7 +2094,10 @@ public final class Engine {
                         // so there is nothing to suppress (recorded in ssr.txt).
                     }
                     case "DICE_DELTA", "DICE_DRM", "NO_FIRE", "NO_CLOSE_OR_CHARGE_INTO",
-                         "MOVE_CAP_COST", "RETREAT_DESTROYS" -> { /* attacker-side / elsewhere */ }
+                         "MOVE_CAP_COST", "RETREAT_DESTROYS", "WITHDRAW_DRM",
+                         "CAP_COST_AT_MOST", "TENACITY", "CHART_ROW",
+                         "AUTO_RETREAT_FROM_INFANTRY_CLOSE", "UNWIELDY_CHARGE",
+                         "HIT_PER_DEFENDER_MORALE_PASS" -> { /* attacker-side / elsewhere */ }
                     default -> throw new Exceptions.UnknownDataException(
                             "SSR " + def.name() + " has unknown effect code " + def.effectCode());
                 }
@@ -2505,13 +2155,12 @@ public final class Engine {
             }
         }
         modifiers.addAll(ssrModifiers);
-        if (extraDrm != 0) modifiers.add(new GameEvent.Modifier("Combat at R1 second fire", extraDrm));
         return new CombatPreview(attacker.id(), kind, fromHex, targetHex, chartThreshold, threshold,
                 chartDice, diceCount, diceModifiers, modifiers);
     }
 
     /**
-     * Optional SSR effect conditions: MP_AT_LEAST_<n>, FROM_TERRAIN=<list>,
+     * SSR effect conditions: MP_AT_LEAST_<n>, FROM_TERRAIN=<list>, ATTACKER=<scope>,
      * TARGET_TERRAIN=<list>. An assignment-level terrains= scope replaces
      * the definition's FROM_TERRAIN=/TARGET_TERRAIN= list for that assignment
      * (Rough Terrain Mastery for Woods/Swamp, not Town; an unscoped
@@ -2530,6 +2179,10 @@ public final class Engine {
                 }
             } else if (cond.startsWith("TARGET_TERRAIN=")) {
                 if (!terrainConditionMet(effect, cond.substring("TARGET_TERRAIN=".length()), targetTerrain)) {
+                    return false;
+                }
+            } else if (cond.startsWith("ATTACKER=")) {
+                if (!ChartData.SsrDef.scopeMatches(cond.substring("ATTACKER=".length()), attacker.type())) {
                     return false;
                 }
             } else {
@@ -2566,27 +2219,15 @@ public final class Engine {
                                 List<Hex> remainingMovePath, Contexts.ChargeContext charge,
                                 Hex chargeTargetAfterMove, Hex skirmishFireTargetAfterMove,
                                 List<GameEvent> events) {
-        rollCombatDice(attacker, kind, targetHex, afterHits, close, remainingMovePath, charge,
-                chargeTargetAfterMove, skirmishFireTargetAfterMove, 0, null, List.of(), events);
-    }
-
-    private void rollCombatDice(Unit attacker, CombatKind kind, Hex targetHex,
-                                Contexts.AfterHits afterHits, Contexts.CloseContext close,
-                                List<Hex> remainingMovePath, Contexts.ChargeContext charge,
-                                Hex chargeTargetAfterMove, Hex skirmishFireTargetAfterMove,
-                                int extraDrm, Contexts.R1Exchange r1,
-                                List<String> highlandRemaining, List<GameEvent> events) {
-        CombatPreview preview = previewCombat(attacker, kind, targetHex, null, attacker.hex(), extraDrm);
+        CombatPreview preview = previewCombat(attacker, kind, targetHex, null, attacker.hex());
         int drm = preview.drmModifiers().stream().mapToInt(GameEvent.Modifier::value).sum();
         List<Integer> rolled = new ArrayList<>();
         int hits = 0;
         boolean naturalFive = false;
-        boolean naturalZero = false;
         for (int i = 0; i < preview.diceCount(); i++) {
             int die = dice.rollD10();
             rolled.add(die);
             if (die == 5) naturalFive = true;
-            if (die == 0) naturalZero = true;
             boolean hit = die == 9 || (die != 0 && die + drm >= preview.threshold());
             if (hit) hits++;
         }
@@ -2598,17 +2239,15 @@ public final class Engine {
         }
         for (Leader l : state.aliveLeadersAt(targetHex)) l.setFoughtThisTurn(true);
         int range = HexGrid.distance(attacker.hex(), targetHex);
-        boolean longRange = kind.isFire()
-                && (range >= 3 || (state.scenario().chart() == ChartKind.GRAND && range >= 2));
+        boolean longRange = kind.isFire() && range >= 3;
         List<Integer> leaderIds = state.aliveLeadersAt(targetHex).stream().map(Leader::id).toList();
         Contexts.CombatContext ctx = new Contexts.CombatContext(attacker.id(), targetHex, kind, hits,
                 naturalFive, leaderIds, longRange, afterHits, close, remainingMovePath,
-                charge, chargeTargetAfterMove, null, skirmishFireTargetAfterMove,
-                naturalZero, r1, highlandRemaining, hits);
+                charge, chargeTargetAfterMove, null, skirmishFireTargetAfterMove);
         allocateHits(ctx, events);
     }
 
-    private record RolledPool(int hits, boolean naturalFive, boolean naturalZero) {}
+    private record RolledPool(int hits, boolean naturalFive) {}
 
     private RolledPool rollPool(Unit attacker, CombatKind kind, Hex targetHex,
                                 CombatPreview preview, List<GameEvent> events) {
@@ -2616,12 +2255,10 @@ public final class Engine {
         List<Integer> rolled = new ArrayList<>();
         int hits = 0;
         boolean naturalFive = false;
-        boolean naturalZero = false;
         for (int i = 0; i < preview.diceCount(); i++) {
             int die = dice.rollD10();
             rolled.add(die);
             if (die == 5) naturalFive = true;
-            if (die == 0) naturalZero = true;
             if (die == 9 || (die != 0 && die + drm >= preview.threshold())) hits++;
         }
         events.add(new GameEvent.DiceRolled(attacker.id(), kind, targetHex, rolled,
@@ -2630,11 +2267,11 @@ public final class Engine {
             if (l.side().equals(attacker.side())) l.setFoughtThisTurn(true);
         }
         for (Leader l : state.aliveLeadersAt(targetHex)) l.setFoughtThisTurn(true);
-        return new RolledPool(hits, naturalFive, naturalZero);
+        return new RolledPool(hits, naturalFive);
     }
 
     /**
-     * Simultaneous dice (counter-charge, Highlander): both pools are rolled before
+     * Simultaneous dice (counter-charge): both pools are rolled before
      * any hits are allocated, so neither side's losses reduce the other's dice.
      */
     private void rollSimultaneous(Unit attackerA, CombatKind kindA, Hex targetA,
@@ -2650,8 +2287,7 @@ public final class Engine {
                 state.aliveLeadersAt(targetB).stream().map(Leader::id).toList());
         Contexts.CombatContext ctx = new Contexts.CombatContext(attackerA.id(), targetA, kindA, poolA.hits(),
                 poolA.naturalFive(), state.aliveLeadersAt(targetA).stream().map(Leader::id).toList(),
-                false, afterHits, close, List.of(), charge, null, second, null,
-                poolA.naturalZero(), null, List.of(), 0);
+                false, afterHits, close, List.of(), charge, null, second, null);
         allocateHits(ctx, events);
     }
 
@@ -2680,13 +2316,7 @@ public final class Engine {
         unit.setMp(unit.mp() - 1);
         events.add(new GameEvent.UnitHit(unit.id(), Math.max(0, unit.mp())));
         if (unit.mp() <= 0) {
-            if (unit.type() == UnitType.LI
-                    && (natIs(unit, "BRITAIN", "TENACITY") || natIs(unit, "RUSSIA", "TENACITY"))) {
-                int die = dice.rollD6();
-                boolean survived = die == 1;
-                events.add(new GameEvent.SurvivalRoll(unit.id(), die, survived));
-                if (survived) { unit.setMp(1); return; }
-            }
+            if (tenacitySaves(unit, events)) return;
             if (unit.type() == UnitType.EL || unit.type() == UnitType.SK) {
                 int die = dice.rollD6();
                 boolean survived = die <= 2;
@@ -2721,7 +2351,7 @@ public final class Engine {
                     second.targetHex(), second.kind(), second.hits(), second.naturalFiveRolled(),
                     second.leaderIdsInTargetHex(), false, ctx.afterHits(), ctx.close(),
                     ctx.remainingMovePath(), ctx.charge(), ctx.chargeTargetAfterMove(), null,
-                    ctx.skirmishFireTargetAfterMove(), false, null, ctx.highlandRemaining(), 0);
+                    ctx.skirmishFireTargetAfterMove());
             allocateHits(secondCtx, events);
             return;
         }
@@ -2781,14 +2411,13 @@ public final class Engine {
                 Unit moving = ctx.close() != null ? state.unitById(ctx.close().attackerUnitId()) : mover;
                 if (moving.alive()) {
                     continueMoveAfterAmbush(moving, ctx.remainingMovePath(), ctx.chargeTargetAfterMove(),
-                            ctx.skirmishFireTargetAfterMove(), ctx.highlandRemaining(), events);
+                            ctx.skirmishFireTargetAfterMove(), events);
                 }
             }
             case CLOSE_ATTACKER_DICE -> continueCloseDefensive(ctx.close(), events);
             case CLOSE_RETREATS -> continueCloseRetreats(ctx.close(), events);
             case CHARGE_AFTER_DEFENSIVE -> continueChargeDefensive(ctx.charge(), events);
             case CHARGE_RETREATS -> continueChargeRetreats(ctx.charge(), events);
-            case R1_EXCHANGE -> continueR1Exchange(ctx, events);
         }
     }
 
@@ -2815,16 +2444,16 @@ public final class Engine {
         previewCombat(attacker, CombatKind.CLOSE, c.targetHex());
         payCap("CLOSE", attacker);
         attacker.setActedThisTurn(true);
-        // Russian Hussars automatically retreat if targeted by Infantry
-        // using Close Combat (Optional Nationality Rule).
-        List<Unit> russianHussars = attacker.unitClass() == UnitClass.INFANTRY
-                ? defenders.stream().filter(u -> u.type() == UnitType.HU
-                        && natIs(u, "RUSSIA", "HUSSARS_WITHDRAWAL")).toList()
+        // AUTO_RETREAT_FROM_INFANTRY_CLOSE trait: matching defenders
+        // automatically retreat if targeted by Infantry Close Combat.
+        List<Unit> autoRetreaters = attacker.unitClass() == UnitClass.INFANTRY
+                ? defenders.stream()
+                        .filter(u -> unitHasSsrEffect(u, "AUTO_RETREAT_FROM_INFANTRY_CLOSE")).toList()
                 : List.of();
-        if (!russianHussars.isEmpty()) {
+        if (!autoRetreaters.isEmpty()) {
             Contexts.CloseContext close = new Contexts.CloseContext(attacker.id(), c.targetHex(),
                     defenders.stream().map(Unit::id).toList(), List.of(),
-                    russianHussars.stream().map(Unit::id).toList(), List.of(),
+                    autoRetreaters.stream().map(Unit::id).toList(), List.of(),
                     Contexts.ClosePhase.WITHDRAW);
             continueCloseWithdraw(close, events);
             return;
@@ -2861,11 +2490,7 @@ public final class Engine {
                 (ok ? passed : failed).add(defender.id());
             }
         }
-        if (natIs(attacker, "TURKEY", "FIERCE_CHARGE")) {
-            for (int ignored : passed) {
-                if (attacker.alive()) applyHit(attacker, state.scenario().otherSide(attacker.side()), events);
-            }
-        }
+        applyShockRisk(attacker, passed, events);
         Contexts.CloseContext ctx = new Contexts.CloseContext(close.attackerUnitId(), close.targetHex(),
                 defenders.stream().map(Unit::id).toList(), failed, List.of(), passed,
                 Contexts.ClosePhase.DEFENSIVE_FIRE);
@@ -2884,25 +2509,7 @@ public final class Engine {
                     Contexts.AfterHits.CLOSE_ATTACKER_DICE, next, null, events);
             return; // continuation re-enters here after hits/leader checks
         }
-        // Attacker's close-combat dice. A Highlander defender that stood rolls its own
-        // close-combat dice simultaneously; modelled as rolling immediately after the
-        // attacker's dice are rolled but before hits are allocated is not possible in
-        // this sequential pipeline, so the Highlander rolls first here if it passed
-        // morale, then the attacker rolls regardless of the outcome unless eliminated.
-        // PROVISIONAL sequencing; verify against rulebook (plan 6.5).
         if (!attacker.alive()) { finishClose(close, events); return; }
-        Unit highlander = state.aliveUnitsAt(close.targetHex()).stream()
-                .filter(u -> u.type() == UnitType.HL && !close.failedDefenderUnitIds().contains(u.id()))
-                .findFirst().orElse(null);
-        if (highlander != null) {
-            // Highlander that stood rolls its own Close Combat dice simultaneous
-            // with the attacker's (rulebook Close Combat Special Cases).
-            rollSimultaneous(attacker, CombatKind.CLOSE, close.targetHex(),
-                    highlander, CombatKind.CLOSE, attacker.hex(), null,
-                    Contexts.AfterHits.CLOSE_RETREATS, close.withPhase(Contexts.ClosePhase.RETREATS),
-                    null, events);
-            return;
-        }
         rollCombatDice(attacker, CombatKind.CLOSE, close.targetHex(),
                 Contexts.AfterHits.CLOSE_RETREATS, close.withPhase(Contexts.ClosePhase.RETREATS), null, events);
     }
@@ -3034,13 +2641,7 @@ public final class Engine {
     }
 
     private void destroyForcedRetreat(Unit unit, int attackerId, List<GameEvent> events) {
-        if (unit.type() == UnitType.LI
-                && (natIs(unit, "BRITAIN", "TENACITY") || natIs(unit, "RUSSIA", "TENACITY"))) {
-            int die = dice.rollD6();
-            boolean survived = die == 1;
-            events.add(new GameEvent.SurvivalRoll(unit.id(), die, survived));
-            if (survived) { unit.setMp(1); return; }
-        }
+        if (tenacitySaves(unit, events)) return;
         Side vpTo = state.unitById(attackerId).side();
         unit.setMp(0);
         unit.setEliminated(true);
@@ -3256,14 +2857,6 @@ public final class Engine {
      * friendly unit, owner breaks ties), then drive the continuation.
      */
     private void finishRetreat(Contexts.RetreatContext ctx, List<GameEvent> events) {
-        if (ctx.r1After() != null) {
-            continueR1Retreats(ctx.r1After(), events);
-            return;
-        }
-        if (!ctx.highlandRemaining().isEmpty()) {
-            executeHighlandMoves(ctx.highlandRemaining(), events);
-            return;
-        }
         Side retreatingSide = state.scenario().otherSide(state.unitById(ctx.attackerUnitId()).side());
         for (Hex hex : ctx.chainHexes()) {
             for (Leader leader : state.aliveLeadersAt(hex)) {
@@ -3318,7 +2911,7 @@ public final class Engine {
                 beginFire(attacker, d.targetHex(), d.skirmishMoveAfter(), events, true);
             } else {
                 boolean passed = moraleCheckDetailed(defender, "withdraw before fire", null,
-                        withdrawNatModifiers(defender), attacker.hex(), events).passed();
+                        withdrawTraitModifiers(defender), attacker.hex(), events).passed();
                 if (!passed) {
                     beginFire(attacker, d.targetHex(), d.skirmishMoveAfter(), events, true);
                 } else {
@@ -3337,9 +2930,6 @@ public final class Engine {
                 Hex target = d.candidateHexes().get(optionIndex);
                 beginFire(attacker, target, d.skirmishMoveAfter(), events, true);
             }
-        } else if (pending instanceof PendingDecision.R1FireOrder d) {
-            Unit attacker = state.unitById(d.attackerUnitId());
-            startR1Exchange(attacker, d.targetHex(), d.skirmishMoveAfter(), optionIndex == 0, events);
         } else if (pending instanceof PendingDecision.HitAllocationTie d) {
             Unit chosen = state.unitById(d.candidateUnitIds().get(optionIndex));
             applyHit(chosen, state.unitById(d.context().attackerUnitId()).side(), events);
@@ -3367,7 +2957,7 @@ public final class Engine {
                 Unit mover = state.unitById(d.advanceUnitId());
                 if (mover.alive()) {
                     continueMoveAfterAmbush(mover, d.remainingMovePath(), d.chargeTargetAfterMove(),
-                            d.skirmishFireTargetAfterMove(), d.highlandRemaining(), events);
+                            d.skirmishFireTargetAfterMove(), events);
                 }
             }
             if (state.pending() == null && d.afterPlacement() != null) {
@@ -3382,10 +2972,6 @@ public final class Engine {
             }
             if (state.pending() == null && d.retreatAfter() != null) {
                 finishRetreat(d.retreatAfter(), events);
-            }
-            if (state.pending() == null && d.advanceUnitId() == null
-                    && !d.highlandRemaining().isEmpty()) {
-                executeHighlandMoves(d.highlandRemaining(), events);
             }
         } else if (pending instanceof PendingDecision.AcReplacement d) {
             if (optionIndex == d.candidateLeaderIds().size()) {
@@ -3447,13 +3033,7 @@ public final class Engine {
                 adjacencyCheckAndProceed(ctx, state.unitById(ctx.leaderOfferUnitId()), false, events);
             }
         } else if (pending instanceof PendingDecision.ChargeReaction d) {
-            Unit defender = state.unitById(d.defenderUnitId());
-            String choice;
-            if (defender.type() == UnitType.HL) {
-                choice = optionIndex == 1 ? "WITHDRAW" : "STAND";
-            } else {
-                choice = optionIndex == 0 ? "WITHDRAW" : "COUNTERCHARGE";
-            }
+            String choice = optionIndex == 0 ? "WITHDRAW" : "COUNTERCHARGE";
             List<String> choices = new ArrayList<>(d.charge().choices());
             choices.add(d.defenderUnitId() + ":" + choice);
             continueChargeChoices(d.charge().withChoices(choices), events);
@@ -3463,7 +3043,7 @@ public final class Engine {
             state.markAmbushUsed(ambusher.id());
             if (optionIndex == 1) { // Let pass
                 continueMoveAfterAmbush(mover, d.remainingPath(), d.chargeTargetAfterMove(),
-                            d.skirmishFireTargetAfterMove(), d.highlandRemaining(), events);
+                            d.skirmishFireTargetAfterMove(), events);
             } else if (ambushAchieved(ambusher)) {
                 // ambush-achieved: automatic success, no D6 roll (die 0 in the
                 // event), so no failure / ambusher-loses-MP outcomes. The
@@ -3475,7 +3055,7 @@ public final class Engine {
                 rollCombatDice(ambusher, CombatKind.CLOSE, mover.hex(),
                         Contexts.AfterHits.AMBUSH_CONTINUE_MOVE, carrier, d.remainingPath(),
                         null, d.chargeTargetAfterMove(), d.skirmishFireTargetAfterMove(),
-                        0, null, d.highlandRemaining(), events);
+                        events);
             } else {
                 int die = dice.rollD6();
                 if (die <= 2) {
@@ -3485,17 +3065,17 @@ public final class Engine {
                     rollCombatDice(ambusher, CombatKind.CLOSE, mover.hex(),
                             Contexts.AfterHits.AMBUSH_CONTINUE_MOVE, carrier, d.remainingPath(),
                             null, d.chargeTargetAfterMove(), d.skirmishFireTargetAfterMove(),
-                            0, null, d.highlandRemaining(), events);
+                            events);
                 } else if (die == 6) {
                     events.add(new GameEvent.AmbushAttempt(ambusher.id(), mover.id(), die,
                             "ambush failed, ambusher loses 1 MP"));
                     applyHit(ambusher, mover.side(), events);
                     continueMoveAfterAmbush(mover, d.remainingPath(), d.chargeTargetAfterMove(),
-                            d.skirmishFireTargetAfterMove(), d.highlandRemaining(), events);
+                            d.skirmishFireTargetAfterMove(), events);
                 } else {
                     events.add(new GameEvent.AmbushAttempt(ambusher.id(), mover.id(), die, "ambush failed"));
                     continueMoveAfterAmbush(mover, d.remainingPath(), d.chargeTargetAfterMove(),
-                            d.skirmishFireTargetAfterMove(), d.highlandRemaining(), events);
+                            d.skirmishFireTargetAfterMove(), events);
                 }
             }
         } else {
@@ -3529,7 +3109,7 @@ public final class Engine {
             if (!eligible) continue;
             Integer effectiveMp = (defender.type() == UnitType.DR || defender.type() == UnitType.HU) ? 4 : null;
             boolean passed = moraleCheckDetailed(defender, "withdraw from close combat", effectiveMp,
-                    withdrawNatModifiers(defender), attacker.hex(), events).passed();
+                    withdrawTraitModifiers(defender), attacker.hex(), events).passed();
             // Failed withdraw: no defensive fire, must retreat after attacker dice.
             if (passed) queue.add(defender.id()); else failed.add(defender.id());
         }
@@ -3562,83 +3142,19 @@ public final class Engine {
      */
     private void continueMoveAfterAmbush(Unit mover, List<Hex> remainingPath, Hex chargeTarget,
                                          Hex skirmishFireTarget, List<GameEvent> events) {
-        continueMoveAfterAmbush(mover, remainingPath, chargeTarget, skirmishFireTarget, List.of(), events);
-    }
-
-    private void continueMoveAfterAmbush(Unit mover, List<Hex> remainingPath, Hex chargeTarget,
-                                         Hex skirmishFireTarget, List<String> highlandRemaining,
-                                         List<GameEvent> events) {
-        if (!mover.alive()) {
-            if (!highlandRemaining.isEmpty()) executeHighlandMoves(highlandRemaining, events);
-            return;
-        }
+        if (!mover.alive()) return;
         Unit ambusher = ambushCandidate(mover);
         if (ambusher != null) {
             setPending(new PendingDecision.AmbushOffer(ambusher.side(), ambusher.id(), mover.id(),
-                    remainingPath, chargeTarget, skirmishFireTarget, highlandRemaining), events);
+                    remainingPath, chargeTarget, skirmishFireTarget), events);
             return;
         }
         if (!remainingPath.isEmpty()) {
-            executeMoveSteps(mover, remainingPath, events, chargeTarget, skirmishFireTarget,
-                    highlandRemaining);
+            executeMoveSteps(mover, remainingPath, events, chargeTarget, skirmishFireTarget);
         } else if (chargeTarget != null) {
             beginChargeReactions(mover, chargeTarget, events);
         } else if (skirmishFireTarget != null) {
             beginSkirmishFire(mover, skirmishFireTarget, events);
-        } else if (!highlandRemaining.isEmpty()) {
-            executeHighlandMoves(highlandRemaining, events);
-        }
-    }
-
-    // ------------------------------------------------ optional Highland Move
-
-    private void highlandMove(Command.HighlandMove c, List<GameEvent> events) {
-        if (!state.optionalRules().nationalityRules()) {
-            throw new Exceptions.IllegalCommandException("Highland Move needs Nationality Rules");
-        }
-        if (c.moves().isEmpty()) throw new Exceptions.IllegalCommandException("Highland Move needs a move");
-        if (state.capAvailable() < 4) throw new Exceptions.IllegalCommandException("Highland Move costs 4 CAP");
-        // Validate all before spending.
-        java.util.Set<Integer> seen = new java.util.HashSet<>();
-        for (String move : c.moves()) {
-            String[] parts = move.split(":", 2);
-            if (parts.length != 2) throw new Exceptions.IllegalCommandException("Bad Highland move " + move);
-            Unit unit = state.unitById(Integer.parseInt(parts[0]));
-            Hex dest = HexGrid.parse(parts[1]);
-            if (!seen.add(unit.id())) throw new Exceptions.IllegalCommandException("Duplicate Highland move");
-            if (!unit.alive() || !unit.side().equals(state.activeSide()) || unit.actedThisTurn()
-                    || unit.type() != UnitType.HL || !"JACOBITE".equals(unit.nationality())
-                    || immobile(unit)) {
-                throw new Exceptions.IllegalCommandException("Not an eligible Highlander: " + unit.id());
-            }
-            if (HexGrid.distance(unit.hex(), dest) != 1) {
-                throw new Exceptions.IllegalCommandException("Highland Move is exactly 1 hex (hard limit)");
-            }
-            validateUnitPath(unit, List.of(dest), 1);
-        }
-        state.setCapAvailable(state.capAvailable() - 4);
-        for (String move : c.moves()) {
-            Unit unit = state.unitById(Integer.parseInt(move.split(":", 2)[0]));
-            unit.setActedThisTurn(true);
-        }
-        executeHighlandMoves(c.moves(), events);
-    }
-
-    private void executeHighlandMoves(List<String> moves, List<GameEvent> events) {
-        List<String> remaining = new ArrayList<>(moves);
-        while (!remaining.isEmpty()) {
-            String move = remaining.remove(0);
-            String[] parts = move.split(":", 2);
-            Unit unit = state.unitById(Integer.parseInt(parts[0]));
-            Hex dest = HexGrid.parse(parts[1]);
-            if (!unit.alive() || HexGrid.distance(unit.hex(), dest) != 1) continue;
-            try {
-                validateUnitPath(unit, List.of(dest), 1);
-            } catch (RuntimeException e) {
-                continue; // board changed under a pause; skip this Highlander
-            }
-            executeMoveSteps(unit, List.of(dest), events, null, null, remaining);
-            return; // executeMoveSteps continues the rest (or pauses carrying them)
         }
     }
 

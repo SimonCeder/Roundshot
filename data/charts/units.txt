@@ -2,25 +2,21 @@
 # Verified against the PAC: Movement Rates and Actions Table (charts.md
 # sections 4-5) and the charge-range hexagons on the battle charts (2.1-2.3).
 #
-# Movement Rates: HU/Leaders 4; DR/CV 3; SK/NT 2; all others 1; SA 0
-# (Siege Artillery cannot move). Leader allowance is an engine constant.
+# Movement Rates: HU/Leaders 4; DR/CV 3; SK 2; all others 1.
+# Leader allowance is an engine constant.
 unit LI class INFANTRY move 1
 unit EL class INFANTRY move 1
-unit HL class LIGHT_FOOTMEN move 1
-unit MI class LIGHT_FOOTMEN move 1
-unit IR class LIGHT_FOOTMEN move 1
+unit GR class INFANTRY move 1
 unit SK class LIGHT_FOOTMEN move 2
-unit NT class LIGHT_FOOTMEN move 2
 unit DR class HORSEMEN move 3
 unit CV class HORSEMEN move 3
 unit HU class HORSEMEN move 4
 unit AR class CANNONS move 1
-unit SA class CANNONS move 0
 #
 # Action CAP costs (Actions Table). Eligibility (engine rules, from the
-# same table): Ambush 0 CAP, inactive player only, SK/IR/NT/HL/HU;
-# Skirmish SK/IR/HL/Horsemen (NT and MI cannot Skirmish); Charge HL/Horsemen;
-# Close Combat SK/IR/NT/HL/Horsemen at 2 CAP, MI and Infantry (LI/EL) at
+# same table): Ambush 0 CAP, inactive player only, SK/HU;
+# Skirmish SK/Horsemen (GR cannot Skirmish); Charge Horsemen;
+# Close Combat SK/Horsemen at 2 CAP, Infantry (GR/LI/EL) at
 # 3 CAP (per-type override below), Cannons cannot Close Combat at all;
 # Fire/Move all units at 1 CAP (chart cell / movement rate still apply;
 # Rigid Artillery SSR raises AR Move to 2). Rally 1 CAP, 0 if the Leader
@@ -29,25 +25,15 @@ action MOVE cap 1
 action FIRE cap 1
 action SKIRMISH cap 2
 action CLOSE cap 2
-action CLOSE cap 3 types MI,LI,EL
+action CLOSE cap 3 types GR,LI,EL
 action CHARGE cap 2
 action RALLY cap 1
 action LEADER_MOVE cap 0
 action AMBUSH cap 0
 action BAGGAGE_MOVE cap 2
 #
-# Charge ranges (hexes traversed to become adjacent), from the hexagon on
-# each Charge cell: HL/CV 1 on Battles and Grand, 2 on Small; DR/HU 2 on
-# Battles and Grand, 3 on Small. Types with no charge line cannot charge.
-charge BATTLES HL range 1
-charge BATTLES CV range 1
-charge BATTLES DR range 2
-charge BATTLES HU range 2
-charge GRAND HL range 1
-charge GRAND CV range 1
-charge GRAND DR range 2
-charge GRAND HU range 2
-charge SMALL HL range 2
-charge SMALL CV range 2
-charge SMALL DR range 3
-charge SMALL HU range 3
+# Charge ranges (hexes traversed to become adjacent): CV 1, DR/HU 2.
+# Types with no charge line cannot charge.
+charge CV range 1
+charge DR range 2
+charge HU range 2

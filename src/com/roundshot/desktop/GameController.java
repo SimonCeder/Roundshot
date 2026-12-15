@@ -11,7 +11,6 @@ import com.roundshot.core.GameState;
 import com.roundshot.core.Hex;
 import com.roundshot.core.HexGrid;
 import com.roundshot.core.Leader;
-import com.roundshot.core.OptionalRules;
 import com.roundshot.core.PendingDecision;
 import com.roundshot.core.ScenarioDef;
 import com.roundshot.core.SeededRng;
@@ -65,7 +64,7 @@ import java.util.Set;
  */
 final class GameController {
 
-    enum ActionKind { MOVE, ESCAPE, FIRE, CLOSE, CHARGE, SKIRMISH, LEADER_MOVE, RALLY, CAP_REDUCTION, BAGGAGE_MOVE, HIGHLAND_MOVE }
+    enum ActionKind { MOVE, ESCAPE, FIRE, CLOSE, CHARGE, SKIRMISH, LEADER_MOVE, RALLY, CAP_REDUCTION, BAGGAGE_MOVE }
 
     /**
      * Action categories shown as buttons in the side panel. The panel lists
@@ -81,8 +80,7 @@ final class GameController {
         CLOSE_COMBAT("Close Combat", 'C'), CHARGE("Charge", 'H'),
         ESCAPE("Escape", 'E'),
         RALLY("Rally", 'R'), CAP_REDUCTION("CAP reduction", 'P'),
-        LEADER_MOVE("Move leader", 'L'), BAGGAGE_MOVE("Move baggage train", 'B'),
-        HIGHLAND_MOVE("Highland Move (all Highlanders)", 'G');
+        LEADER_MOVE("Move leader", 'L'), BAGGAGE_MOVE("Move baggage train", 'B');
 
         private final String displayName;
         private final char shortcut;
@@ -124,7 +122,6 @@ final class GameController {
                 case CAP_REDUCTION -> Category.CAP_REDUCTION;
                 case LEADER_MOVE -> Category.LEADER_MOVE;
                 case BAGGAGE_MOVE -> Category.BAGGAGE_MOVE;
-                case HIGHLAND_MOVE -> Category.HIGHLAND_MOVE;
             };
         }
     }
@@ -172,7 +169,6 @@ final class GameController {
     /** Historical-plan toggle: AI follows phase-sequenced historical
      *  hint plans where a scenario defines one. */
     private boolean historicalPlan = true;
-    private OptionalRules optionalRules = OptionalRules.NONE;
     private AiPlayer[] aiPlayers = new AiPlayer[2];
     private boolean aiPaused;
     private boolean aiStepRequested;
@@ -229,21 +225,13 @@ final class GameController {
     void newGame(ScenarioDef newScenario, long newSeed,
                  SideControl[] newControls, int[] newHandicaps,
                  boolean newHistoricalPlan) {
-        newGame(newScenario, newSeed, newControls, newHandicaps, newHistoricalPlan,
-                optionalRules);
-    }
-
-    void newGame(ScenarioDef newScenario, long newSeed,
-                 SideControl[] newControls, int[] newHandicaps,
-                 boolean newHistoricalPlan, OptionalRules newOptionalRules) {
         this.controls = newControls.clone();
         this.capHandicaps = newHandicaps.clone();
         this.historicalPlan = newHistoricalPlan;
-        this.optionalRules = newOptionalRules == null ? OptionalRules.NONE : newOptionalRules;
         this.scenario = withCapHandicap(newScenario, capHandicaps);
         this.seed = newSeed;
         this.rng = new SeededRng(newSeed);
-        this.engine = new Engine(scenario, data.charts(), rng, optionalRules);
+        this.engine = new Engine(scenario, data.charts(), rng);
         aiPlayers = new AiPlayer[2];
         for (int i = 0; i < 2; i++) {
             if (controls[i].isAi()) {
@@ -270,8 +258,8 @@ final class GameController {
         clearActionSelection();
         logLines.add("New game: " + newScenario.name()
                 + (newScenario.provisional() ? " (PROVISIONAL setup data)" : "")
-                + ", chart " + newScenario.chart() + ", " + newScenario.turns() + " game turns, seed " + newSeed
-                + (optionalRules.any() ? ", optional rules: " + optionalRules.describe() : "") + ".");
+                + ", " + newScenario.turns() + " game turns, seed " + newSeed
+                + ".");
         for (GameEvent e : state().eventLog()) logLines.add(EventText.event(state(), e));
         changed();
     }
@@ -333,7 +321,7 @@ final class GameController {
             baseCap.put(side, Math.max(0,
                     baseCap.getOrDefault(side, 0) + handicaps[i]));
         }
-        return new ScenarioDef(base.name(), base.chart(), base.turns(),
+        return new ScenarioDef(base.name(), base.turns(),
                 base.firstSide(), base.provisional(), base.sides(), baseCap,
                 base.terrain(), base.vpHexes(), base.ssrAssignments(),
                 base.leaders(), base.units(), base.overstackHexes(),
@@ -342,8 +330,7 @@ final class GameController {
                 base.terrainEffectOverrides(), base.capSchedule(),
                 base.leaderMoveLimits(), base.fortifiedCityHexes(),
                 base.ignoreEntrenchment(), base.vpHexGroups(), base.exitHexes(),
-                base.ambushAchieved(), base.date(), base.subtitle(), base.background(),
-                base.optionalRuleExceptions());
+                base.ambushAchieved(), base.date(), base.subtitle(), base.background());
     }
 
     SideControl controlFor(Side side) { return controls[sideIndex(side)]; }
@@ -352,7 +339,6 @@ final class GameController {
     boolean anyAi() { return controls[0].isAi() || controls[1].isAi(); }
     boolean spectator() { return controls[0].isAi() && controls[1].isAi(); }
     boolean historicalPlan() { return historicalPlan; }
-    OptionalRules optionalRules() { return state().optionalRules(); }
     boolean historicalPlanAvailable(ScenarioDef forScenario) {
         return hints().hasHistoricalPlan(forScenario.name(), forScenario.sides());
     }
@@ -932,15 +918,6 @@ final class GameController {
                                 + costSuffix("SKIRMISH", unit),
                         "SKIRMISH|" + HexGrid.label(sk.targetHex()) + "|" + HexGrid.label(step)
                                 + "|" + sk.fireFirst(), effectiveCap("SKIRMISH", unit)));
-            } else if (c instanceof Command.HighlandMove hm
-                    && hm.moves().stream().anyMatch(m -> m.startsWith(unit.id() + ":"))) {
-                String dest = hm.moves().stream()
-                        .filter(m -> m.startsWith(unit.id() + ":")).findFirst().orElseThrow()
-                        .split(":", 2)[1];
-                out.add(new Action(ActionKind.HIGHLAND_MOVE, hm, HexGrid.parse(dest), List.of(),
-                        "Highland Move: this Highlander to " + dest
-                                + ", all Highlanders move 1 hex (4 CAP)",
-                        "HIGHLAND_MOVE|" + dest, 4));
             } else if (c instanceof Command.Rally r && r.unitId() == unit.id()) {
                 out.add(rallyAction(r));
             } else if (c instanceof Command.UseCapReduction u && u.unitId() == unit.id()) {
@@ -1018,9 +995,9 @@ final class GameController {
                 "RALLY|" + r.leaderId() + "|" + r.unitId(), cost);
     }
 
-    /** CAP cost as shown in the UI (chart cost, CAP reduction applied). */
+    /** CAP cost as shown in the UI (SSR/trait overrides and CAP reduction applied). */
     private Integer effectiveCap(String action, Unit unit) {
-        Integer cost = charts().actionCapOrNull(action, unit.type());
+        Integer cost = InfoText.actionCap(state(), action, unit);
         if (cost == null) return null;
         if (state().capReductionUnitId() != null && state().capReductionUnitId() == unit.id()) {
             return Math.max(0, cost - 1);
@@ -1567,10 +1544,6 @@ final class GameController {
             return EventText.leaderName(state, r.leaderId()) + " rallies "
                     + EventText.unitName(state, r.unitId()) + " (+1 MP, both count as acted).";
         }
-        if (c instanceof Command.HighlandMove hm) {
-            return "Highland Move (4 CAP, optional Nationality Rule): every "
-                    + "Highlander moves 1 hex (hard limit): " + String.join(", ", hm.moves()) + ".";
-        }
         if (c instanceof Command.UseCapReduction u) {
             return "The next CAP-costing action of " + EventText.unitName(state, u.unitId())
                     + " this turn costs 1 CAP less (once per turn, unit began the turn"
@@ -1600,7 +1573,6 @@ final class GameController {
         }
         sb.append("historical-plan ").append(historicalPlan ? "on" : "off")
                 .append('\n');
-        sb.append("optional-rules ").append(optionalRules.encode()).append('\n');
         for (Command c : history) sb.append("command ").append(encodeCommand(c)).append('\n');
         Files.writeString(file, sb.toString(), StandardCharsets.UTF_8);
     }
@@ -1612,7 +1584,6 @@ final class GameController {
         SideControl[] loadControls = {SideControl.HUMAN, SideControl.HUMAN};
         int[] loadHandicaps = {0, 0};
         boolean loadHistoricalPlan = true;
-        OptionalRules loadOptionalRules = OptionalRules.NONE;
         String[] loadPhaseStates = new String[2];
         List<Command> commands = new ArrayList<>();
         for (String raw : lines) {
@@ -1644,13 +1615,12 @@ final class GameController {
                 }
             } else if (line.startsWith("historical-plan ")) {
                 loadHistoricalPlan = line.endsWith("on");
-            } else if (line.startsWith("optional-rules ")) {
-                try {
-                    loadOptionalRules = OptionalRules.decode(
-                            line.substring("optional-rules ".length()).strip());
-                } catch (IllegalArgumentException e) {
-                    throw new IOException("Bad optional-rules line in save file: " + line);
-                }
+            } else if (line.startsWith("optional-rules")) {
+                // Saves from before the optional rules were removed carry
+                // this line; there are no toggles left to restore, so it
+                // is ignored and the commands replay under the current
+                // rules (a replay that depended on a removed rule fails
+                // at the command that no longer works, below).
             } else if (line.startsWith("ai-phase ")) {
                 String[] parts = line.split("\\s+", 3);
                 try {
@@ -1679,7 +1649,7 @@ final class GameController {
         GameController replay = new GameController(data, found, loadSeed);
         replay.setAnimationSpeed(Animation.Speed.OFF); // replay is instant
         replay.autoResolveSingleOption = false; // history holds the auto-choices
-        replay.newGame(found, loadSeed, loadControls, loadHandicaps, loadHistoricalPlan, loadOptionalRules);
+        replay.newGame(found, loadSeed, loadControls, loadHandicaps, loadHistoricalPlan);
         for (int i = 0; i < commands.size(); i++) {
             SubmitResult r = replay.submit(commands.get(i));
             if (!r.ok()) {
@@ -1691,7 +1661,6 @@ final class GameController {
         this.controls = replay.controls;
         this.capHandicaps = replay.capHandicaps;
         this.historicalPlan = replay.historicalPlan;
-        this.optionalRules = replay.optionalRules;
         this.aiPlayers = replay.aiPlayers;
         for (int i = 0; i < 2; i++) {
             if (aiPlayers[i] instanceof SearchAi sa) {
@@ -1776,7 +1745,6 @@ final class GameController {
         if (c instanceof Command.MoveBaggage m) return "MOVE_BAGGAGE " + m.baggageId() + " " + encodePath(m.path());
         if (c instanceof Command.Rally r) return "RALLY " + r.leaderId() + " " + r.unitId();
         if (c instanceof Command.UseCapReduction u) return "CAP_REDUCTION " + u.unitId();
-        if (c instanceof Command.HighlandMove hm) return "HIGHLAND_MOVE " + String.join(",", hm.moves());
         throw new IllegalArgumentException("Cannot encode command " + c);
     }
 
@@ -1801,7 +1769,8 @@ final class GameController {
                 case "MOVE_BAGGAGE" -> new Command.MoveBaggage(Integer.parseInt(parts[1]), decodePath(parts[2]));
                 case "RALLY" -> new Command.Rally(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
                 case "CAP_REDUCTION" -> new Command.UseCapReduction(Integer.parseInt(parts[1]));
-                case "HIGHLAND_MOVE" -> new Command.HighlandMove(List.of(parts[1].split(",")));
+                case "HIGHLAND_MOVE" -> throw new IOException(
+                        "Save file uses the removed HIGHLAND_MOVE command and cannot be replayed: " + text);
                 default -> throw new IOException("Unknown command in save file: " + text);
             };
         } catch (IndexOutOfBoundsException | NumberFormatException e) {

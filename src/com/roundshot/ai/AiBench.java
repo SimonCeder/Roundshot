@@ -3,7 +3,6 @@ package com.roundshot.ai;
 import com.roundshot.core.Command;
 import com.roundshot.core.Engine;
 import com.roundshot.core.GameState;
-import com.roundshot.core.OptionalRules;
 import com.roundshot.core.ScenarioDef;
 import com.roundshot.core.SeededRng;
 import com.roundshot.core.Side;
@@ -31,8 +30,7 @@ import java.util.concurrent.Future;
  * <p>Usage: {@code AiBench [dataDir] --a normal --b random --seeds 20
  * --seed-base 1000 [--scenarios Kalisz] [--budget-ms 250]
  * [--weights file] [--threads 4] [--no-hints]
- * [--hints-a dir|none] [--hints-b dir|none]
- * [--optional-rules all|none|nationality,combat-r1,randomized-r1,retreat-r1]}
+ * [--hints-a dir|none] [--hints-b dir|none]}
  * Kinds: {@code random}, {@code greedy} (no-plan ablation), {@code normal},
  * {@code hard}/{@code search} (new search-tier AI), {@code oldhard}
  * (frozen legacy Hard for A/B testing). Each seed plays both side assignments, so
@@ -62,7 +60,6 @@ public final class AiBench {
         List<String> scenarioFilter = null;
         boolean useHints = true;
         boolean historicalA = true, historicalB = true;
-        OptionalRules optionalRules = OptionalRules.NONE;
         String hintsADir = null, hintsBDir = null;
         String csvPath = null;
         for (int i = 0; i < args.length; i++) {
@@ -82,9 +79,13 @@ public final class AiBench {
                 case "--hints-b" -> hintsBDir = args[++i];
                 case "--historical-a" -> historicalA = parseOnOff(args[++i]);
                 case "--historical-b" -> historicalB = parseOnOff(args[++i]);
-                case "--optional-rules" -> optionalRules = parseOptionalRules(args[++i]);
                 case "--csv" -> csvPath = args[++i];
-                default -> dataDir = Path.of(args[i]);
+                default -> {
+                    if (args[i].startsWith("--")) {
+                        throw new IllegalArgumentException("Unknown option: " + args[i]);
+                    }
+                    dataDir = Path.of(args[i]);
+                }
             }
         }
         DataLoader.LoadedData data = DataLoader.loadAll(dataDir);
@@ -105,9 +106,9 @@ public final class AiBench {
                     .toList();
         }
         System.out.printf("ai-bench A=%s B=%s seeds=%d seedBase=%d budgetMs=%d "
-                        + "scenarios=%d hints=%s threads=%d optional=%s%n",
+                        + "scenarios=%d hints=%s threads=%d%n",
                 kindA, kindB, seeds, seedBase, budgetMillis, scenarios.size(),
-                useHints, threads, optionalRules.encode());
+                useHints, threads);
         if (!hints.warnings().isEmpty()) {
             System.out.println("hints warnings: " + hints.warnings());
         }
@@ -116,7 +117,7 @@ public final class AiBench {
                 seeds, seedBase, budgetMillis,
                 weightsA != null ? weightsA : weights,
                 weightsB != null ? weightsB : weights, hintsA, hintsB,
-                historicalA, historicalB, threads, optionalRules);
+                historicalA, historicalB, threads);
         double seconds = (System.nanoTime() - started) / 1e9;
         report(results, kindA, kindB, seconds);
         if (csvPath != null) writeCsv(Path.of(csvPath), results, kindA, kindB);
@@ -147,11 +148,6 @@ public final class AiBench {
             default -> throw new IllegalArgumentException(
                     "Expected on/off: " + text);
         };
-    }
-
-    private static OptionalRules parseOptionalRules(String text) {
-        return text.equalsIgnoreCase("all") ? OptionalRules.ALL
-                : OptionalRules.decode(text);
     }
 
     private static Kind parseKind(String text) {
@@ -217,21 +213,6 @@ public final class AiBench {
                                               boolean historicalA,
                                               boolean historicalB,
                                               int threads) throws Exception {
-        return runMatchup(data, scenarios, kindA, kindB, seeds, seedBase,
-                budgetMillis, weightsA, weightsB, hintsA, hintsB,
-                historicalA, historicalB, threads, OptionalRules.NONE);
-    }
-
-    public static List<GameResult> runMatchup(DataLoader.LoadedData data,
-                                              List<ScenarioDef> scenarios,
-                                              Kind kindA, Kind kindB, int seeds,
-                                              long seedBase, int budgetMillis,
-                                              AiWeights weightsA, AiWeights weightsB,
-                                              AiHints hintsA, AiHints hintsB,
-                                              boolean historicalA,
-                                              boolean historicalB,
-                                              int threads,
-                                              OptionalRules optionalRules) throws Exception {
         List<Callable<GameResult>> tasks = new ArrayList<>();
         for (ScenarioDef scenario : scenarios) {
             for (int i = 0; i < seeds; i++) {
@@ -240,7 +221,7 @@ public final class AiBench {
                     Side aSide = scenario.sides().get(swap);
                     tasks.add(() -> playGame(data, scenario, aSide, kindA, kindB,
                             seed, budgetMillis, weightsA, weightsB, hintsA, hintsB,
-                            historicalA, historicalB, optionalRules));
+                            historicalA, historicalB));
                 }
             }
         }
@@ -282,22 +263,8 @@ public final class AiBench {
                                       AiWeights weightsB, AiHints hintsA,
                                       AiHints hintsB, boolean historicalA,
                                       boolean historicalB) {
-        return playGame(data, scenario, aSide, kindA, kindB, seed, budgetMillis,
-                weightsA, weightsB, hintsA, hintsB, historicalA, historicalB,
-                OptionalRules.NONE);
-    }
-
-    public static GameResult playGame(DataLoader.LoadedData data,
-                                      ScenarioDef scenario, Side aSide,
-                                      Kind kindA, Kind kindB, long seed,
-                                      int budgetMillis, AiWeights weightsA,
-                                      AiWeights weightsB, AiHints hintsA,
-                                      AiHints hintsB, boolean historicalA,
-                                      boolean historicalB,
-                                      OptionalRules optionalRules) {
         Side bSide = scenario.otherSide(aSide);
-        Engine engine = new Engine(scenario, data.charts(), new SeededRng(seed),
-                optionalRules);
+        Engine engine = new Engine(scenario, data.charts(), new SeededRng(seed));
         Map<Side, AiPlayer> players = Map.of(
                 aSide, makePlayer(kindA, aSide, seed ^ 0xA17EL, weightsA, hintsA,
                         historicalA),

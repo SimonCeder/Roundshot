@@ -18,7 +18,6 @@ public final class GameState {
 
     private final ScenarioDef scenario;
     private final ChartData charts;
-    private final OptionalRules optionalRules;
     private int turn = 1;
     private Phase phase = Phase.ACTIVATION;
     private Side activeSide;
@@ -47,13 +46,8 @@ public final class GameState {
     private final Set<Integer> ambushUsedThisTurn = new HashSet<>();
 
     public GameState(ScenarioDef scenario, ChartData charts) {
-        this(scenario, charts, OptionalRules.NONE);
-    }
-
-    public GameState(ScenarioDef scenario, ChartData charts, OptionalRules optionalRules) {
         this.scenario = scenario;
         this.charts = charts;
-        this.optionalRules = optionalRules == null ? OptionalRules.NONE : optionalRules;
         this.activeSide = scenario.firstSide();
         this.turnOrder = List.of(scenario.firstSide(), scenario.otherSide(scenario.firstSide()));
         for (Side s : scenario.sides()) {
@@ -81,12 +75,7 @@ public final class GameState {
     }
 
     private GameState(ScenarioDef scenario, ChartData charts, boolean blank) {
-        this(scenario, charts, OptionalRules.NONE, blank);
-    }
-
-    private GameState(ScenarioDef scenario, ChartData charts, OptionalRules optionalRules, boolean blank) {
         this.scenario = scenario; this.charts = charts;
-        this.optionalRules = optionalRules == null ? OptionalRules.NONE : optionalRules;
     }
 
     public GameState copy() { return copyInternal(true); }
@@ -100,7 +89,7 @@ public final class GameState {
     public GameState copyForSimulation() { return copyInternal(false); }
 
     private GameState copyInternal(boolean includeEventLog) {
-        GameState g = new GameState(scenario, charts, optionalRules, true);
+        GameState g = new GameState(scenario, charts, true);
         g.turn = turn; g.phase = phase; g.activeSide = activeSide;
         g.turnOrder = turnOrder; g.turnOrderIndex = turnOrderIndex;
         g.capAvailable = capAvailable;
@@ -125,7 +114,6 @@ public final class GameState {
     // --- accessors ---
     public ScenarioDef scenario() { return scenario; }
     public ChartData charts() { return charts; }
-    public OptionalRules optionalRules() { return optionalRules; }
     public int turn() { return turn; }
     public Phase phase() { return phase; }
     public Side activeSide() { return activeSide; }

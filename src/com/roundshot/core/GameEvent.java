@@ -57,14 +57,12 @@ public sealed interface GameEvent {
     /** A leader exercising the free withdraw with a withdrawing unit. */
     record LeaderWithdrew(int leaderId, Hex from, Hex to) implements GameEvent {}
     record Advanced(int unitId, Hex from, Hex to) implements GameEvent {}
-    /** Mandatory/optional advance withheld, e.g. it would cross impassable terrain. */
+    /** Mandatory or offered advance withheld, e.g. it would cross impassable terrain. */
     record AdvanceBlocked(int unitId, Hex into, String reason) implements GameEvent {}
     record Rallied(int leaderId, int unitId, int mpAfter) implements GameEvent {}
     /** die is the D6 rolled, or 0 when no die was rolled (ambush-achieved auto-success). */
     record AmbushAttempt(int ambusherUnitId, int movingUnitId, int die, String outcome) implements GameEvent {}
     record FireCancelled(int attackerUnitId, String reason) implements GameEvent {}
-    /** Optional Randomized Combat at R1 order roll (modified totals). */
-    record R1OrderRolled(int attackerRoll, int defenderRoll, boolean defenderFirst) implements GameEvent {}
     record AcReplaced(int leaderId) implements GameEvent {}
     record AcReplacementFailed(Side side, int leaderId, int die) implements GameEvent {}
     record DecisionRequested(Side decidingSide, String description, List<String> options) implements GameEvent {

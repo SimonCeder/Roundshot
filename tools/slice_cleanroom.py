@@ -54,9 +54,9 @@ Usage (from the repository root, sheets in graphics-src/):
 Nation uniform figures for the sidebar: one 4-column x 3-row matrix
 sheet per nation, cells in the order
 
-    LI EL HL MI / IR SK NT DR / CV HU AR SA
+    LI EL - GR / - SK - DR / CV HU AR - (retired cells skipped)
 
-sliced into LI.png, EL.png, ... SA.png:
+sliced into LI.png, EL.png, ... AR.png:
 
     python3 tools/slice_cleanroom.py figures sweden.png --nation sweden
     python3 tools/slice_cleanroom.py figures sweden.png \
@@ -114,9 +114,9 @@ from PIL import Image, ImageDraw
 # ===========================================================================
 
 # units.jpg: 4x4 grid, row-major; last three cells empty.
-UNITS = ["LI", "EL", "HL", "MI",
-         "IR", "SK", "NT", "DR",
-         "CV", "HU", "AR", "SA",
+UNITS = ["LI", "EL", None, "GR",  # None: retired cell, position kept
+         None, "SK", None, "DR",  # retired cells
+         "CV", "HU", "AR", None,  # retired cell
          "BAGGAGE"]
 
 # Nation figure matrix: 4 columns x 3 rows, same order, no baggage.
@@ -129,7 +129,8 @@ FIGURE_MAX = 1024          # cap for one sliced figure, largest dimension
 # loader picks up over the code-drawn NationFlags fallback.
 FLAG_NATIONS = ["america", "austria", "bavaria", "britain", "denmark",
                 "france", "germany",
-                "jacobite", "netherlands", "poland", "portugal",
+                None,  # retired flag cell, position kept
+                "netherlands", "poland", "portugal",
                 "prussia", "rebel", "royalist",
                 "russia", "savoy", "saxony", "spain", "sweden",
                 "turkey", "zaporizhian_host"]
@@ -751,6 +752,8 @@ def slice_figures(sheet_path: Path, out_dir: Path) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     total = 0
     for code, cell, box in zip(FIGURE_TYPES, cells, boxes):
+        if code is None:
+            continue
         if not box:
             print(f"  warning: cell {code} looks empty; writing blank",
                   file=sys.stderr)
@@ -766,8 +769,9 @@ def slice_figures(sheet_path: Path, out_dir: Path) -> int:
                                      dither=Image.NONE).save(path,
                                                               optimize=True)
         total += path.stat().st_size
-    print(f"Sliced {len(FIGURE_TYPES)} figures "
-          f"({', '.join(FIGURE_TYPES)}) -> {out_dir}/ "
+    written = [c for c in FIGURE_TYPES if c]
+    print(f"Sliced {len(written)} figures "
+          f"({', '.join(written)}) -> {out_dir}/ "
           f"({figure.width}x{figure.height} px each, "
           f"{total / 1024:.0f} KiB total)")
     return 0
@@ -777,8 +781,8 @@ def figures_main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(
         prog="slice_cleanroom.py figures",
         description="Slice a 4x3 nation uniform-figure matrix "
-                    "(LI EL HL MI / IR SK NT DR / CV HU AR SA) into "
-                    "LI.png, EL.png, ... SA.png.")
+                    "(LI EL - GR / - SK - DR / CV HU AR - (retired cells skipped)) into "
+                    "LI.png, EL.png, ... AR.png.")
     ap.add_argument("sheet", help="matrix sheet image (transparent PNG "
                                   "preferred; opaque-on-white also works)")
     ap.add_argument("--nation", help="nation name; writes to "
@@ -838,6 +842,8 @@ def slice_flags(sheet_path: Path, out_dir: Path) -> int:
     total = 0
     size = None
     for nation, cell, box in zip(FLAG_NATIONS, cells, boxes):
+        if nation is None:
+            continue
         if not box:
             print(f"  warning: cell {nation} looks empty; writing blank",
                   file=sys.stderr)
@@ -859,7 +865,7 @@ def slice_flags(sheet_path: Path, out_dir: Path) -> int:
                                    dither=Image.NONE).save(path,
                                                            optimize=True)
         total += path.stat().st_size
-    print(f"Sliced {len(FLAG_NATIONS)} flags -> {out_dir}/ "
+    print(f"Sliced {sum(1 for n in FLAG_NATIONS if n)} flags -> {out_dir}/ "
           f"({size[0]}x{size[1]} px each, {total / 1024:.0f} KiB total)")
     return 0
 
@@ -965,6 +971,8 @@ def main() -> int:
     for i, cell in slice_grid(sheet, 4, 4, inset=inset):
         if i >= len(UNITS):
             break
+        if UNITS[i] is None:
+            continue
         prepared = prepare_cell(cell, transparent)
         sprite = fit_square(prepared, SPRITE_SIZE, anchor_bottom=True)
         props[f"unit.{UNITS[i]}"] = save(sprite, f"units/unit_{UNITS[i]}.png",
@@ -1031,7 +1039,7 @@ def main() -> int:
     with open(out / "manifest.json", "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=1)
     total = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
-    print(f"Sliced {len(UNITS)} units, {leader_count} leaders + 5 generic, "
+    print(f"Sliced {sum(1 for u in UNITS if u)} units, {leader_count} leaders + 5 generic, "
           f"{len(TERRAIN)} terrain tiles -> {out}/ "
           f"({len(manifest['files'])} images, {total / 1048576:.1f} MiB)")
     return 0

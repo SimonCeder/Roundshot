@@ -3,7 +3,6 @@ package com.roundshot.desktop;
 import com.roundshot.core.GameState;
 import com.roundshot.core.HexGrid;
 import com.roundshot.core.Leader;
-import com.roundshot.core.OptionalRules;
 import com.roundshot.core.ScenarioDef;
 import com.roundshot.core.Side;
 import com.roundshot.core.Unit;
@@ -55,11 +54,11 @@ import java.util.TreeMap;
  * terrain, units, leaders — in the current board style); right the
  * order of battle for each side; below, the historical background,
  * then victory rules and special rules; at the bottom the per-side
- * AI alternatives, CAP handicaps, historical-plan and optional-rules
- * toggles, seed, and the Start button at the bottom right.
+ * AI alternatives, CAP handicaps, the historical-plan toggle, seed,
+ * and the Start button at the bottom right.
  *
  * Scenarios are sorted chronologically by battle date by default
- * (see {@link ScenarioCatalog}); name, category and tier orders and
+ * (see {@link ScenarioCatalog}); name and tier orders and
  * a text search filter the list. Returning here mid-game keeps the
  * current game untouched until Start is pressed; Back returns to it.
  */
@@ -67,14 +66,12 @@ final class ScenarioListPanel extends JPanel {
 
     interface StartHandler {
         void start(ScenarioDef scenario, GameController.SideControl[] controls,
-                   int[] capHandicaps, long seed, boolean historicalPlan,
-                   OptionalRules optionalRules);
+                   int[] capHandicaps, long seed, boolean historicalPlan);
     }
 
     private enum SortOrder {
         CHRONOLOGICAL("Chronological (battle date)"),
         NAME("Name"),
-        CATEGORY("Category (chart), then date"),
         TIER("Tier, then date");
         private final String label;
         SortOrder(String label) { this.label = label; }
@@ -103,14 +100,6 @@ final class ScenarioListPanel extends JPanel {
     private final JTextField seedField = new JTextField(8);
     private final JCheckBox historicalPlanBox =
             new JCheckBox("Historical plan (AI)", true);
-    private final JCheckBox nationalityBox =
-            new JCheckBox("Nationality rules", false);
-    private final JCheckBox combatR1Box =
-            new JCheckBox("Combat at R1", false);
-    private final JCheckBox randomizedR1Box =
-            new JCheckBox("Randomized R1 order", false);
-    private final JCheckBox retreatR1Box =
-            new JCheckBox("Retreat in R1 fire", false);
     private final JLabel errorLabel = new JLabel();
     private final JButton startButton = new JButton("Start game");
     private final JButton backButton = new JButton("Back to game");
@@ -196,14 +185,10 @@ final class ScenarioListPanel extends JPanel {
                     list, value, index, selected, focus);
             ScenarioDef scenario = (ScenarioDef) value;
             String star = ScenarioCatalog.isBeginner(scenario) ? " ★" : "";
-            String chart = switch (scenario.chart()) {
-                case SMALL -> "Small";
-                case BATTLES -> "Battles";
-                case GRAND -> "Grand";
-            };
-            String meta = ScenarioCatalog.dateText(scenario) + " · " + chart
-                    + " · " + scenario.turns() + " turns · "
-                    + ScenarioCatalog.tierText(scenario);
+            String tier = ScenarioCatalog.tierText(scenario);
+            String meta = ScenarioCatalog.dateText(scenario)
+                    + " · " + scenario.turns() + " turns"
+                    + (tier.isEmpty() ? "" : " · " + tier);
             String sub = ScenarioCatalog.subtitle(scenario);
             label.setText("<html><b>" + InfoText.escapeHtml(
                             ScenarioCatalog.displayName(scenario)) + star + "</b>"
@@ -288,7 +273,7 @@ final class ScenarioListPanel extends JPanel {
         c.gridy = 2; c.weighty = 0.0;
         detail.add(victoryScroll, c);
 
-        // Bottom: AI alternatives + optional rules left, Start right.
+        // Bottom: AI alternatives left, Start right.
         c.gridy = 3;
         c.insets = new Insets(0, 0, 0, 0);
         detail.add(buildBottomBar(), c);
@@ -315,29 +300,6 @@ final class ScenarioListPanel extends JPanel {
         aiRow.add(new JLabel("CAP handicap:"));
         aiRow.add(handicapB);
         options.add(aiRow);
-
-        JPanel optionalRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
-        optionalRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        optionalRow.add(new JLabel("Optional rules:"));
-        nationalityBox.setToolTipText("Nationality special rules (Player Aid): "
-                + "Bayonet Doctrine, Ga Pa, Tenacity, Highland Move, etc. "
-                + "Formation/Facing rules are not implemented.");
-        combatR1Box.setToolTipText("Units fired on at range 1 may return fire; "
-                + "the inactive player chooses to fire first or second "
-                + "(second fire gets +1 DRM; 2+ hits suppress return fire).");
-        randomizedR1Box.setToolTipText("Instead of choosing, both sides roll "
-                + "D6 + nationality modifier to decide who fires first at R1. "
-                + "Requires Combat at R1.");
-        retreatR1Box.setToolTipText("A unit rolling a natural 0 when firing "
-                + "at range 1 must retreat one hex.");
-        randomizedR1Box.setEnabled(false);
-        combatR1Box.addActionListener(e ->
-                randomizedR1Box.setEnabled(combatR1Box.isSelected()));
-        optionalRow.add(nationalityBox);
-        optionalRow.add(combatR1Box);
-        optionalRow.add(randomizedR1Box);
-        optionalRow.add(retreatR1Box);
-        options.add(optionalRow);
 
         JPanel miscRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
         miscRow.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -393,23 +355,11 @@ final class ScenarioListPanel extends JPanel {
     void prefill(ScenarioDef scenario, GameController.SideControl[] controls,
                  int[] capHandicaps, boolean gameInProgress,
                  boolean historicalPlan) {
-        prefill(scenario, controls, capHandicaps, gameInProgress, historicalPlan,
-                OptionalRules.NONE);
-    }
-
-    void prefill(ScenarioDef scenario, GameController.SideControl[] controls,
-                 int[] capHandicaps, boolean gameInProgress,
-                 boolean historicalPlan, OptionalRules optionalRules) {
         controlBoxA.setSelectedIndex(controls[0].ordinal());
         controlBoxB.setSelectedIndex(controls[1].ordinal());
         handicapA.setValue(capHandicaps[0]);
         handicapB.setValue(capHandicaps[1]);
         historicalPlanBox.setSelected(historicalPlan);
-        nationalityBox.setSelected(optionalRules.nationalityRules());
-        combatR1Box.setSelected(optionalRules.combatAtR1());
-        randomizedR1Box.setSelected(optionalRules.randomizedCombatAtR1());
-        randomizedR1Box.setEnabled(optionalRules.combatAtR1());
-        retreatR1Box.setSelected(optionalRules.retreatInR1Fire());
         backButton.setEnabled(gameInProgress);
         rebuildRows(scenario);
     }
@@ -429,8 +379,6 @@ final class ScenarioListPanel extends JPanel {
         Comparator<ScenarioDef> comparator = switch (order) {
             case CHRONOLOGICAL -> ScenarioCatalog.CHRONOLOGICAL;
             case NAME -> Comparator.comparing(ScenarioDef::name);
-            case CATEGORY -> Comparator.comparing(ScenarioDef::chart)
-                    .thenComparing(ScenarioCatalog.CHRONOLOGICAL);
             case TIER -> Comparator
                     .comparingInt((ScenarioDef s) -> {
                         ScenarioCatalog.Tier tier = ScenarioCatalog.tier(s);
@@ -504,8 +452,7 @@ final class ScenarioListPanel extends JPanel {
         backgroundArea.setCaretPosition(0);
 
         StringBuilder victory = new StringBuilder();
-        victory.append(InfoText.chartName(scenario.chart()))
-                .append(" · ").append(scenario.turns()).append(" turns · ")
+        victory.append(scenario.turns()).append(" turns · ")
                 .append(InfoText.sideName(scenario.firstSide())).append(" moves first\n");
         victory.append(EventText.victoryText(initial).replace("\n", " ").replace('_', ' '));
         victory.append("\nSpecial rules: ")
@@ -638,9 +585,6 @@ final class ScenarioListPanel extends JPanel {
                         GameController.SideControl.values()[controlBoxA.getSelectedIndex()],
                         GameController.SideControl.values()[controlBoxB.getSelectedIndex()]},
                 new int[]{(Integer) handicapA.getValue(), (Integer) handicapB.getValue()},
-                seed, historicalPlanBox.isSelected(),
-                new OptionalRules(nationalityBox.isSelected(), combatR1Box.isSelected(),
-                        randomizedR1Box.isSelected() && combatR1Box.isSelected(),
-                        retreatR1Box.isSelected()));
+                seed, historicalPlanBox.isSelected());
     }
 }

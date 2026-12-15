@@ -16,7 +16,6 @@ import java.util.Set;
  */
 public record ScenarioDef(
         String name,
-        ChartKind chart,
         int turns,
         Side firstSide,
         boolean provisional,
@@ -44,8 +43,7 @@ public record ScenarioDef(
         List<AmbushAchieved> ambushAchieved,
         LocalDate date,
         String subtitle,
-        String background,
-        Set<String> optionalRuleExceptions) {
+        String background) {
 
     /**
      * When Hill Combat In/Out and Morale Bonus apply (core rule 2: hill
@@ -76,34 +74,6 @@ public record ScenarioDef(
         vpHexGroups = List.copyOf(vpHexGroups);
         exitHexes = List.copyOf(exitHexes);
         ambushAchieved = List.copyOf(ambushAchieved);
-        optionalRuleExceptions = optionalRuleExceptions == null ? Set.of() : Set.copyOf(optionalRuleExceptions);
-    }
-
-    /** Compatibility constructor without optional-rule exceptions. */
-    public ScenarioDef(String name, ChartKind chart, int turns, Side firstSide, boolean provisional,
-                       List<Side> sides, Map<Side, Integer> baseCap,
-                       Map<Hex, TerrainPlacement> terrain, Map<Hex, Double> vpHexes,
-                       List<SsrAssignment> ssrAssignments, List<LeaderSpec> leaders,
-                       List<UnitSpec> units, Set<Hex> overstackHexes,
-                       List<VictoryGroup> victoryGroups, TimeoutOutcome timeout,
-                       List<Immobility> immobile, HillEffects hillEffects,
-                       Set<TerrainType> impassableTerrain, List<BaggageSpec> baggage,
-                       Map<TerrainType, TerrainEffectOverride> terrainEffectOverrides,
-                       List<CapSchedule> capSchedule, Map<String, Integer> leaderMoveLimits,
-                       Set<Hex> fortifiedCityHexes, List<IgnoreEntrenchment> ignoreEntrenchment,
-                       List<VpHexGroup> vpHexGroups, List<ExitHex> exitHexes,
-                       List<AmbushAchieved> ambushAchieved, LocalDate date,
-                       String subtitle, String background) {
-        this(name, chart, turns, firstSide, provisional, sides, baseCap, terrain, vpHexes,
-                ssrAssignments, leaders, units, overstackHexes, victoryGroups, timeout, immobile,
-                hillEffects, impassableTerrain, baggage, terrainEffectOverrides, capSchedule,
-                leaderMoveLimits, fortifiedCityHexes, ignoreEntrenchment, vpHexGroups, exitHexes,
-                ambushAchieved, date, subtitle, background, Set.of());
-    }
-
-    /** True if scenario explicitly removes a nationality rule, e.g. RUSSIA:TENACITY. */
-    public boolean optionalRuleExcepted(String nationality, String rule) {
-        return optionalRuleExceptions.contains(nationality + ":" + rule);
     }
 
     /**
@@ -171,7 +141,7 @@ public record ScenarioDef(
      * SSR assigned to a side; inactive SSRs are listed for design/tinkering but have
      * no effect. {@code scopeTypes} empty = the SSR definition's own unit scope;
      * non-empty overrides it for this assignment (e.g. one contingent with Pikes/Matchlocks
-     * scoped to MI,IR, the Rebel foot present). {@code nationality} null = all
+     * scoped to GR). {@code nationality} null = all
      * nationalities of the side; non-null restricts the assignment to units of
      * that nationality (Pikes for one contingent only),
      * composing with {@code scopeTypes} when both are set. {@code scopeTerrains}

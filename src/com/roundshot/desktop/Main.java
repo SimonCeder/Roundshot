@@ -249,9 +249,9 @@ public final class Main {
                 () -> TablesDialog.show(frame, controller));
 
         ScenarioListPanel scenarioList = new ScenarioListPanel(controller,
-                (scenario, controls, handicaps, seed, historical, optionalRules) -> {
+                (scenario, controls, handicaps, seed, historical) -> {
                     controller.newGame(scenario, seed, controls, handicaps,
-                            historical, optionalRules);
+                            historical);
                     controller.playGameStartSound();
                     gameStarted[0] = true;
                     showGame[0].run();
@@ -278,7 +278,7 @@ public final class Main {
             scenarioList.syncDisplaySettings(board);
             scenarioList.prefill(controller.scenario(), controller.controls(),
                     controller.capHandicaps(), gameStarted[0],
-                    controller.historicalPlan(), controller.optionalRules());
+                    controller.historicalPlan());
             cards.show(cardPanel, "scenarios");
             frame.setTitle("Roundshot - choose a scenario");
         };
@@ -784,7 +784,7 @@ public final class Main {
         // scenario list and the two reference dialogs' contents.
         renderPanelStates(controller, control, pngPath);
         ScenarioListPanel scenarioList = new ScenarioListPanel(controller,
-                (sc, controls, handicaps, sd, hist, opt) -> {}, () -> {});
+                (sc, controls, handicaps, sd, hist) -> {}, () -> {});
         scenarioList.prefill(scenario, controller.controls(),
                 controller.capHandicaps(), false);
         Path list800 = siblingPng(pngPath, "-scenario-list-800");
@@ -983,12 +983,10 @@ public final class Main {
                 com.roundshot.core.UnitType.LI, Animation.FireStyle.VOLLEY,
                 com.roundshot.core.UnitType.EL, Animation.FireStyle.VOLLEY,
                 com.roundshot.core.UnitType.SK, Animation.FireStyle.SPORADIC,
-                com.roundshot.core.UnitType.NT, Animation.FireStyle.SPORADIC,
                 com.roundshot.core.UnitType.CV, Animation.FireStyle.CAVALRY_ORDERED,
                 com.roundshot.core.UnitType.HU, Animation.FireStyle.CAVALRY_SPORADIC,
                 com.roundshot.core.UnitType.DR, Animation.FireStyle.CAVALRY_SPORADIC,
-                com.roundshot.core.UnitType.AR, Animation.FireStyle.CANNON,
-                com.roundshot.core.UnitType.SA, Animation.FireStyle.CANNON);
+                com.roundshot.core.UnitType.AR, Animation.FireStyle.CANNON);
         for (var entry : expected.entrySet()) {
             if (Animation.fireStyle(entry.getKey()) != entry.getValue()) {
                 throw new IllegalStateException("Fire style for " + entry.getKey()
@@ -1154,13 +1152,12 @@ public final class Main {
                 {Animation.Cue.Kind.MOVE, com.roundshot.core.UnitType.CV, SoundPlayer.Sfx.GALOPP},
                 {Animation.Cue.Kind.MOVE, com.roundshot.core.UnitType.AR, SoundPlayer.Sfx.WAGON},
                 {Animation.Cue.Kind.CHARGE, com.roundshot.core.UnitType.CV, SoundPlayer.Sfx.CAVALRY_CHARGE},
-                {Animation.Cue.Kind.CHARGE, com.roundshot.core.UnitType.HL, SoundPlayer.Sfx.HIGHLAND_CHARGE},
                 {Animation.Cue.Kind.CHARGE, com.roundshot.core.UnitType.LI, SoundPlayer.Sfx.MARCH},
                 {Animation.Cue.Kind.VOLLEY, com.roundshot.core.UnitType.EL, SoundPlayer.Sfx.VOLLEY},
                 {Animation.Cue.Kind.VOLLEY, com.roundshot.core.UnitType.CV, SoundPlayer.Sfx.SKIRMISH},
                 {Animation.Cue.Kind.SPORADIC_FIRE, com.roundshot.core.UnitType.SK, SoundPlayer.Sfx.SKIRMISH},
                 {Animation.Cue.Kind.CANNON, com.roundshot.core.UnitType.AR, SoundPlayer.Sfx.CANNON},
-                {Animation.Cue.Kind.CLOSE_COMBAT, com.roundshot.core.UnitType.HL, SoundPlayer.Sfx.HIGHLAND_CHARGE},
+                {Animation.Cue.Kind.CLOSE_COMBAT, com.roundshot.core.UnitType.CV, SoundPlayer.Sfx.CAVALRY_CHARGE},
                 {Animation.Cue.Kind.CLOSE_COMBAT, com.roundshot.core.UnitType.LI, SoundPlayer.Sfx.VOLLEY},
                 {Animation.Cue.Kind.RALLY, null, SoundPlayer.Sfx.DRUMROLL},
                 {Animation.Cue.Kind.IMPACT, com.roundshot.core.UnitType.LI, null},
@@ -1183,7 +1180,7 @@ public final class Main {
             }
             SoundPlayer sounds = SoundPlayer.load();
             System.out.println("Sound effects loaded: " + sounds.loadedCount()
-                    + "/9 from assets/sfx");
+                    + "/" + SoundPlayer.Sfx.values().length + " from assets/sfx");
             sounds.setVolume(SoundPlayer.Volume.HIGH);
             sounds.newTurn();
             sounds.onCue(new Animation.Cue(Animation.Cue.Kind.CANNON,
@@ -1246,8 +1243,8 @@ public final class Main {
 
         Unit any = state.units().get(0);
         Unit line = byType.getOrDefault(com.roundshot.core.UnitType.LI, any);
-        Unit light = byType.getOrDefault(com.roundshot.core.UnitType.IR,
-                byType.getOrDefault(com.roundshot.core.UnitType.MI, any));
+        Unit light = byType.getOrDefault(com.roundshot.core.UnitType.SK,
+                byType.getOrDefault(com.roundshot.core.UnitType.GR, any));
         Unit cavalry = byType.getOrDefault(com.roundshot.core.UnitType.CV, any);
         Unit dragoon = byType.getOrDefault(com.roundshot.core.UnitType.DR, any);
         Unit cannon = byType.getOrDefault(com.roundshot.core.UnitType.AR, any);

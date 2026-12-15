@@ -34,20 +34,20 @@ public final class ChartData {
 
     /** One battle-chart cell. threshold/dice may be null = unknown; maxDice null = no cap. */
     public record BattleCell(Integer threshold, Integer dice, Integer maxDice) {
-        public int requireThreshold(ChartKind chart, UnitType type, CombatKind kind) {
+        public int requireThreshold(UnitType type, CombatKind kind) {
             if (threshold == null) throw new Exceptions.UnknownDataException(
-                    "Unknown battle-chart threshold: " + chart + " " + type.code() + " " + kind);
+                    "Unknown battle-table threshold: " + type.code() + " " + kind);
             return threshold;
         }
-        public int requireDice(ChartKind chart, UnitType type, CombatKind kind) {
+        public int requireDice(UnitType type, CombatKind kind) {
             if (dice == null) throw new Exceptions.UnknownDataException(
-                    "Unknown battle-chart dice count: " + chart + " " + type.code() + " " + kind);
+                    "Unknown battle-table dice count: " + type.code() + " " + kind);
             return dice;
         }
     }
 
-    public record BattleKey(ChartKind chart, UnitType type, CombatKind kind) {}
-    public record ChargeKey(ChartKind chart, UnitType type) {}
+    /** The single battle table: regular battles, roughly 30,000-100,000 men. */
+    public record BattleKey(UnitType type, CombatKind kind) {}
 
     /**
      * One SSR effect: a named effect code plus string parameters, interpreted by the
@@ -71,6 +71,15 @@ public final class ChartData {
      *       side cannot be targeted by Close Combat or Charge.</li>
      *   <li>{@code MOVE_CAP_COST <int> <scope>} — Move costs this many CAP instead.</li>
      *   <li>{@code RETREAT_DESTROYS <scope>} — forced Retreat destroys such a unit.</li>
+     *   <li>{@code WITHDRAW_DRM <int> <scope>} — withdraw morale DRM.</li>
+     *   <li>{@code CAP_COST_AT_MOST <action> <int> <scope>} — action CAP cost cap.</li>
+     *   <li>{@code TENACITY <scope>} — D6=1 survives elimination at MP 1.</li>
+     *   <li>{@code CHART_ROW <scope> <type> <kinds>} — use another type's chart row.</li>
+     *   <li>{@code AUTO_RETREAT_FROM_INFANTRY_CLOSE <scope>} — automatic retreat
+     *       from Infantry Close Combat.</li>
+     *   <li>{@code UNWIELDY_CHARGE <scope>} — morale check to charge, hit on failure.</li>
+     *   <li>{@code HIT_PER_DEFENDER_MORALE_PASS <scope>} — attacker hit per
+     *       defender morale pass in Close Combat/Charge.</li>
      * </ul>
      */
     public record SsrDef(String name, String effectCode, java.util.List<String> params) {
@@ -93,6 +102,7 @@ public final class ChartData {
         /** Does a scope token (ALL / class / type code / comma list) cover this type? */
         public static boolean scopeMatches(String scope, UnitType type) {
             for (String token : scope.split(",")) {
+                if (token.equals("MI")) token = "GR"; // old code alias
                 if (token.equals("ALL") || token.equals(type.code())
                         || token.equals(type.unitClass().name())) return true;
             }
@@ -114,7 +124,7 @@ public final class ChartData {
     private final Map<UnitType, UnitClass> unitClasses = new EnumMap<>(UnitType.class);
     private final Map<String, Integer> actionCap = new HashMap<>();
     private final Map<String, Map<UnitType, Integer>> actionCapByType = new HashMap<>();
-    private final Map<ChargeKey, Integer> chargeRange = new HashMap<>();
+    private final Map<UnitType, Integer> chargeRange = new EnumMap<>(UnitType.class);
     private final Map<BattleKey, BattleCell> battle = new HashMap<>();
     private final Map<String, java.util.List<SsrDef>> ssr = new HashMap<>();
 
@@ -123,15 +133,15 @@ public final class ChartData {
     public void putMovement(UnitType type, Integer move) { movement.put(type, move); }
     public void putUnitClass(UnitType type, UnitClass cls) { unitClasses.put(type, cls); }
     public void putActionCap(String action, Integer cap) { actionCap.put(action, cap); }
-    /** Per-unit-type CAP override, e.g. Close Combat costs 3 for MI/LI/EL, 2 otherwise. */
+    /** Per-unit-type CAP override, e.g. Close Combat costs 3 for GR/LI/EL, 2 otherwise. */
     public void putActionCapForType(String action, UnitType type, Integer cap) {
         actionCapByType.computeIfAbsent(action, k -> new EnumMap<>(UnitType.class)).put(type, cap);
     }
-    public void putChargeRange(ChartKind chart, UnitType type, Integer range) {
-        chargeRange.put(new ChargeKey(chart, type), range);
+    public void putChargeRange(UnitType type, Integer range) {
+        chargeRange.put(type, range);
     }
-    public void putBattleCell(ChartKind chart, UnitType type, CombatKind kind, BattleCell cell) {
-        battle.put(new BattleKey(chart, type, kind), cell);
+    public void putBattleCell(UnitType type, CombatKind kind, BattleCell cell) {
+        battle.put(new BattleKey(type, kind), cell);
     }
     /** Adds one effect line; several lines for the same SSR name accumulate. */
     public void putSsr(SsrDef def) {
@@ -175,24 +185,23 @@ public final class ChartData {
     public Map<String, Map<UnitType, Integer>> actionCapOverrides() { return Map.copyOf(actionCapByType); }
     public Map<String, Integer> actionCaps() { return Map.copyOf(actionCap); }
 
-    public Integer chargeRangeOrNull(ChartKind chart, UnitType type) {
-        return chargeRange.get(new ChargeKey(chart, type));
+    public Integer chargeRangeOrNull(UnitType type) {
+        return chargeRange.get(type);
     }
-    public int requireChargeRange(ChartKind chart, UnitType type) {
-        Integer r = chargeRangeOrNull(chart, type);
+    public int requireChargeRange(UnitType type) {
+        Integer r = chargeRangeOrNull(type);
         if (r == null) throw new Exceptions.UnknownDataException(
-                "Unknown charge range: " + chart + " " + type.code());
+                "Unknown charge range: " + type.code());
         return r;
     }
 
-    public BattleCell battleCellOrNull(ChartKind chart, UnitType type, CombatKind kind) {
-        return battle.get(new BattleKey(chart, type, kind));
+    public BattleCell battleCellOrNull(UnitType type, CombatKind kind) {
+        return battle.get(new BattleKey(type, kind));
     }
-    public BattleCell requireBattleCell(ChartKind chart, UnitType type, CombatKind kind) {
-        BattleCell cell = battleCellOrNull(chart, type, kind);
+    public BattleCell requireBattleCell(UnitType type, CombatKind kind) {
+        BattleCell cell = battleCellOrNull(type, kind);
         if (cell == null) throw new Exceptions.UnknownDataException(
-                "Missing battle-chart cell: " + chart + " " + type.code() + " " + kind
-                        + " (transcribe the battle charts)");
+                "Missing battle-table cell: " + type.code() + " " + kind);
         return cell;
     }
     public Map<BattleKey, BattleCell> battleCells() { return Map.copyOf(battle); }
