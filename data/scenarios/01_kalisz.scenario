@@ -1,0 +1,83 @@
+scenario Kalisz
+chart BATTLES
+turns 16
+first COALITION
+provisional false
+date 1706-10-29
+subtitle The Peace Nobody Mentioned
+background In the autumn of 1706 Charles XII was in Saxony, and Augustus had secretly accepted Swedish terms that required him to give up the Polish crown. The news did not reach every army in Poland. Near Kalisz, Arvid Axel Mardefelt guarded Greater Poland with a small Swedish corps and the Polish-Lithuanian supporters of Stanislaw Leszczynski, while Alexander Menshikov approached with Russian dragoons in company with Augustus and the rival Sandomierz confederates. A warning to withdraw looked, to Mardefelt, like one more stratagem, and the armies prepared to fight a battle diplomacy had already made unnecessary.
+background Mardefelt placed his Swedes in the centre behind the Prosna, with marshy ground covering the approaches and his Polish and Lithuanian horse on the wings. The coalition attacked in greater strength. When the allied wings gave way, the Swedish infantry was left to face repeated cavalry attacks in a compact body, and the coalition won the field. The success changed little for long: Augustus soon had to honour the peace, while fresh Swedish troops returned to Greater Poland.
+side SWEDISH_ALLIES baseCap 3
+side COALITION baseCap 4
+ssr SWEDISH_ALLIES INFANTRY_WITH_PIKES nationality=SWEDEN
+ssr SWEDISH_ALLIES INFERIOR_HORSEMEN nationality=POLAND
+ssr SWEDISH_ALLIES RIGID_ARTILLERY
+ssr COALITION INFERIOR_HORSEMEN nationality=POLAND
+ssr COALITION RIGID_ARTILLERY
+
+terrain F1 RIVER
+terrain F2 RIVER
+terrain F3 RIVER
+terrain F4 RIVER
+terrain F5 BRIDGE
+terrain F6 RIVER
+terrain F7 RIVER
+terrain F8 RIVER
+terrain F9 RIVER
+terrain E2 SWAMP
+terrain E8 SWAMP
+terrain G2 SWAMP
+terrain G8 SWAMP
+terrain D2 SWAMP
+terrain D8 SWAMP
+terrain B5 TOWN
+terrain A2 WOODS
+terrain A8 WOODS
+terrain K2 WOODS
+terrain K8 WOODS
+terrain C4 WOODS
+terrain C6 WOODS
+vphex B5 1
+
+baggage SWEDISH_ALLIES at B5 vp 1 nationality SWEDEN
+
+leader SWEDISH_ALLIES Mardefelt rating 2 subordinateRating 2 role ARMY_COMMANDER nationality SWEDEN charismatic false at E5
+leader SWEDISH_ALLIES Potocki rating 1 subordinateRating 1 role SUBORDINATE nationality POLAND charismatic false at E3
+leader SWEDISH_ALLIES Sapieha rating 1 subordinateRating 1 role SUBORDINATE nationality POLAND charismatic false at E7
+unit SWEDISH_ALLIES EL mp 4 vp 2 nationality SWEDEN at E4
+unit SWEDISH_ALLIES EL mp 4 vp 2 nationality SWEDEN at E5
+unit SWEDISH_ALLIES AR mp 2 vp 1 nationality SWEDEN at E5
+unit SWEDISH_ALLIES LI mp 4 vp 1 nationality SWEDEN at E6
+unit SWEDISH_ALLIES CV mp 3 vp 1 nationality SWEDEN at D4
+unit SWEDISH_ALLIES DR mp 2 vp 1 nationality SWEDEN at D5
+unit SWEDISH_ALLIES CV mp 3 vp 1 nationality SWEDEN at D6
+unit SWEDISH_ALLIES HU mp 2 vp 0.5 nationality POLAND at E2
+unit SWEDISH_ALLIES HU mp 2 vp 0.5 nationality POLAND at E3
+unit SWEDISH_ALLIES CV mp 3 vp 1 nationality POLAND at D3
+unit SWEDISH_ALLIES HU mp 2 vp 0.5 nationality POLAND at E7
+unit SWEDISH_ALLIES HU mp 2 vp 0.5 nationality POLAND at E8
+unit SWEDISH_ALLIES DR mp 2 vp 1 nationality POLAND at D7
+
+leader COALITION Menshikov rating 2 subordinateRating 2 role ARMY_COMMANDER nationality RUSSIA charismatic true at I5
+leader COALITION Augustus_II rating 1 subordinateRating 1 role SUBORDINATE nationality POLAND charismatic false foreignLeaderExempt true at H6
+leader COALITION Sieniawski rating 1 subordinateRating 1 role SUBORDINATE nationality POLAND charismatic false at H7
+unit COALITION DR mp 2 vp 1 nationality RUSSIA at H3
+unit COALITION DR mp 2 vp 1 nationality RUSSIA at H4
+unit COALITION DR mp 2 vp 1 nationality RUSSIA at I3
+unit COALITION HU mp 2 vp 0.5 nationality RUSSIA at I4
+unit COALITION DR mp 2 vp 1 nationality RUSSIA at J5
+unit COALITION HU mp 2 vp 0.5 nationality RUSSIA at J6
+unit COALITION AR mp 2 vp 1 nationality RUSSIA at J4
+unit COALITION LI mp 4 vp 1 nationality SAXONY at H5
+unit COALITION LI mp 4 vp 1 nationality SAXONY at H6
+unit COALITION AR mp 2 vp 1 nationality SAXONY at H6
+unit COALITION CV mp 3 vp 1 nationality SAXONY at I6
+unit COALITION DR mp 2 vp 1 nationality SAXONY at I7
+unit COALITION HU mp 2 vp 0.5 nationality POLAND at H7
+unit COALITION HU mp 2 vp 0.5 nationality POLAND at H8
+unit COALITION CV mp 3 vp 1 nationality POLAND at I8
+unit COALITION HU mp 2 vp 0.5 nationality POLAND at J7
+
+victory COALITION vp-at-least 4.5
+victory SWEDISH_ALLIES vp-at-least 5
+timeout SWEDISH_ALLIES

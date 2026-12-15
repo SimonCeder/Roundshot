@@ -1,0 +1,29 @@
+# Terrain Effects Chart data, transcribed from the PAC (charts.md section 3).
+# Format: terrain <TYPE> stacking <int> stop <bool> blocksLos <bool>
+#         combatIn <int> combatOut <int> moraleBonus <int>
+# stacking = stacking limit (flags); stop = red X, entering stops movement;
+# blocksLos = black border; combatIn/combatOut = DRM into/out of the hex;
+# moraleBonus = added to the MP value a morale check is compared against.
+# CLEAR is not pictured on the PAC: stacking 2 from Core rule 2, the rest are
+# the implied defaults (play example confirms no Combat In/Out modifiers).
+terrain CLEAR stacking 2 stop false blocksLos false combatIn 0 combatOut 0 moraleBonus 0
+terrain HILL stacking 2 stop true blocksLos true combatIn -1 combatOut 0 moraleBonus 1
+terrain WOODS stacking 2 stop true blocksLos true combatIn -1 combatOut 0 moraleBonus 0
+terrain SWAMP stacking 1 stop true blocksLos true combatIn -1 combatOut -1 moraleBonus -1
+terrain RIVER stacking 1 stop true blocksLos false combatIn 1 combatOut -1 moraleBonus -1
+# BRIDGE is the only pictured terrain without a red X: it does not stop movement.
+terrain BRIDGE stacking 1 stop false blocksLos false combatIn 1 combatOut -1 moraleBonus 0
+# ENTRENCHMENT effects apply only across its three Entrenchment hexsides
+# (Core rule 2). Scenario data records the orientation as
+# "terrain <HEX> ENTRENCHMENT facing <0-5>" (centre hexside of the three).
+# The engine applies the hexside restriction (Combat In/Out, morale bonus,
+# stop-on-entry only across the works; facing 0=E 1=NE 2=NW 3=W 4=SW 5=SE,
+# printed tile = facing 3) and withholds the Combat In benefit for
+# Defensive Fire from Entrenchment/Fort. See docs/DATA_FORMAT.md 2.3.
+terrain ENTRENCHMENT stacking 2 stop true blocksLos false combatIn -1 combatOut 0 moraleBonus 1
+terrain TOWN stacking 1 stop true blocksLos true combatIn -1 combatOut -1 moraleBonus 0
+# FORT is the PAC name; the Fortified City SSR says "Town (or Fortress)".
+# NOTE: Hill effects apply hill-to-hill unless a scenario says otherwise
+# (Core rule 2; scenario override "hill-effects always"). The engine
+# applies that restriction to Combat In/Out and morale bonus.
+terrain FORT stacking 1 stop true blocksLos true combatIn -2 combatOut 0 moraleBonus 2

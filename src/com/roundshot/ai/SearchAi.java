@@ -1,0 +1,131 @@
+package com.roundshot.ai;
+
+import com.roundshot.core.Command;
+import com.roundshot.core.GameState;
+import com.roundshot.core.SeededRng;
+import com.roundshot.core.Side;
+
+import java.util.List;
+
+/**
+ * The Roundshot AI: win model + plan layer, tactical CAP layer and reaction
+ * layer. {@link AiDifficulty#NORMAL} is greedy 1-activation with the full
+ * plan. {@link AiDifficulty#HARD} is the search-tier implementation: wider
+ * candidate evaluation, deterministic work tiers (no wall-clock cutoff),
+ * full Monte Carlo finalist evaluation with common random numbers, complete
+ * pending-reaction resolution inside every simulation, folded CAP-reduction
+ * declarations and higher-sample inner reactions.
+ */
+public final class SearchAi implements AiPlayer {
+    private final Side side;
+    private final AiDifficulty difficulty;
+    private final AiWeights weights;
+    private final AiHints hints;
+    private final SeededRng rng;
+    private final SearchTactician tactician;
+    private final boolean historicalPlan;
+    private final PhaseTracker phaseTracker = new PhaseTracker();
+
+    private Plan cachedPlan;
+    private int cachedPlanTurn = -1;
+    private double cachedPlanVp = Double.NaN;
+    private double cachedPlanOpponentVp = Double.NaN;
+    private long cachedPlanLeaderSignature = Long.MIN_VALUE;
+    private String cachedPlanPhaseLabel;
+
+    public SearchAi(Side side, AiDifficulty difficulty, long aiSeed,
+                AiWeights weights, AiHints hints) {
+        this(side, difficulty, aiSeed, weights, hints, true);
+    }
+
+    /**
+     * @param historicalPlan when true, phase-sequenced historical hint
+     *        plans (where a scenario defines one) drive this AI; when
+     *        false only the plain free-play hints apply. Scenarios
+     *        without a historical plan are unaffected either way.
+     */
+    public SearchAi(Side side, AiDifficulty difficulty, long aiSeed,
+                AiWeights weights, AiHints hints, boolean historicalPlan) {
+        this.historicalPlan = historicalPlan;
+        this.side = side;
+        this.difficulty = difficulty;
+        this.weights = weights;
+        this.hints = hints;
+        this.rng = new SeededRng(aiSeed ^ (side.name().hashCode() * 0x9E3779B97F4A7C15L)
+                ^ (difficulty.ordinal() * 0x2545F4914F6CDD1DL));
+        this.tactician = new SearchTactician(weights, hints, rng, historicalPlan);
+    }
+
+    @Override public Side side() { return side; }
+    public AiDifficulty difficulty() { return difficulty; }
+    public boolean historicalPlan() { return historicalPlan; }
+    public PhaseTracker phaseTracker() { return phaseTracker; }
+
+    @Override
+    public Command choose(GameState state, List<Command> legal, long budgetMillis) {
+        if (legal.isEmpty()) throw new IllegalStateException("No legal commands");
+        if (legal.size() == 1) return legal.get(0);
+        Plan plan = plan(state);
+        Command choice;
+        if (state.pending() != null) {
+            int samples = budgetMillis >= 1500 ? 24 : budgetMillis >= 600 ? 12 : 9;
+            int option = tactician.chooseReactionOption(state, side, plan,
+                    samples, rng.state() + state.turn() * 131L, 0);
+            choice = new Command.ResolveDecision(
+                    Math.min(option, legal.size() - 1));
+        } else if (state.phase() == GameState.Phase.SEIZE_INITIATIVE) {
+            choice = tactician.chooseSeize(state, legal, side, plan,
+                    budgetMillis >= 1500 ? 24 : budgetMillis >= 600 ? 12 : 9);
+        } else if (difficulty == AiDifficulty.HARD) {
+            choice = tactician.chooseSearch(state, legal, side, plan, budgetMillis);
+        } else {
+            long deadline = System.currentTimeMillis() + Math.max(30, budgetMillis);
+            choice = tactician.chooseGreedy(state, legal, side, plan, deadline);
+        }
+        // Contract: return a member of legal. Fall back defensively.
+        if (!legal.contains(choice)) {
+            for (Command c : legal) {
+                if (c.getClass().equals(choice.getClass())) return c;
+            }
+            return legal.stream()
+                    .filter(c -> c instanceof Command.EndTurn)
+                    .findFirst().orElse(legal.get(0));
+        }
+        return choice;
+    }
+
+    /**
+     * Current plan, rebuilt on revision triggers (plan section 6.4): new
+     * game turn, VP scored by either side, a leader death, or first use.
+     */
+    public Plan plan(GameState state) {
+        double vp = state.totalVp(side);
+        double opponentVp = state.totalVp(state.scenario().otherSide(side));
+        long leaderSignature = state.leaders().stream()
+                .mapToLong(l -> l.alive() ? (1L << (l.id() % 60)) : 0L)
+                .reduce(0L, (x, y) -> x | y);
+        // Phase resolution first: a phase can complete/abandon without a
+        // VP or turn change (redoubt cleared by a retreat), so the phase
+        // label is part of the cache key.
+        AiHints.ForSide effective = phaseTracker.resolve(state, side,
+                hints.forSide(state.scenario().name(), side), historicalPlan);
+        if (cachedPlan == null || cachedPlanTurn != state.turn()
+                || vp != cachedPlanVp || opponentVp != cachedPlanOpponentVp
+                || leaderSignature != cachedPlanLeaderSignature
+                || !java.util.Objects.equals(effective.activePhaseLabel(),
+                        cachedPlanPhaseLabel)) {
+            cachedPlan = Plan.build(state, side, weights, effective);
+            cachedPlanTurn = state.turn();
+            cachedPlanVp = vp;
+            cachedPlanOpponentVp = opponentVp;
+            cachedPlanLeaderSignature = leaderSignature;
+            cachedPlanPhaseLabel = effective.activePhaseLabel();
+        }
+        return cachedPlan;
+    }
+
+    @Override
+    public String planOneLiner(GameState state) {
+        return plan(state).oneLiner();
+    }
+}

@@ -1,0 +1,27 @@
+package com.roundshot.ai;
+
+/**
+ * The two AI difficulties (owner decision 2026-12-12, docs/AI_PLAN.md §13):
+ * {@link #NORMAL} is the best simple AI (full plan layer + greedy
+ * exact-expectation tactician + reactions, fast); {@link #HARD} is the best
+ * AI we can make with all tools (beam expectimax over the own CAP sequence,
+ * opponent-reply sampling, up to 3 s per activation). No Easy, no blunders,
+ * no cheating: difficulty is decision quality only.
+ */
+public enum AiDifficulty {
+    NORMAL("AI (Normal)", 900),
+    HARD("AI (Hard)", 3000);
+
+    private final String label;
+    private final int defaultBudgetMillis;
+
+    AiDifficulty(String label, int defaultBudgetMillis) {
+        this.label = label;
+        this.defaultBudgetMillis = defaultBudgetMillis;
+    }
+
+    public String label() { return label; }
+
+    /** Wall-clock budget per activation decision in the UI. */
+    public int defaultBudgetMillis() { return defaultBudgetMillis; }
+}
