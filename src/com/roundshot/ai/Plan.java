@@ -284,7 +284,11 @@ public record Plan(
         if (hints.activePhaseLabel() != null) {
             oneLiner += " [historical plan: " + hints.activePhaseLabel() + "]";
         }
-        Set<Hex> mainEffortHexes = hints.mainEffortHexes().size() > 1
+        // Hint hexes are the distance anchor even when there is only one:
+        // requiring two silently demoted a single-hex phase (say, the
+        // camp centre) to a small sector-score bias and anchored the
+        // march on whatever enemy cluster scored best instead.
+        Set<Hex> mainEffortHexes = !hints.mainEffortHexes().isEmpty()
                 ? Set.copyOf(hints.mainEffortHexes())
                 : (mainEffort == null ? Set.of() : Set.of(mainEffort));
         return new Plan(side, a, o, List.copyOf(objectives), Map.copyOf(roles),
@@ -316,6 +320,10 @@ public record Plan(
             sb.append(String.format(", VP %.1f/%.1f, needs %.1f in %d turns (pace %.2f/turn)",
                     a.vpNow(), a.vpThreshold(), a.vpNeeded(), a.turnsRemaining(),
                     a.paceRequired()));
+        }
+        if (a.holdHex() != null && !Double.isNaN(a.holdHexVpThreshold())) {
+            sb.append(String.format(", or hold %s with %.1f VP",
+                    a.holdHex(), a.holdHexVpThreshold()));
         }
         if (protect != null) sb.append(", protect ").append(protect.replace('_', ' '));
         if (hunt != null && a.tags().contains(WinModel.Archetype.LEADER_HUNT)) {

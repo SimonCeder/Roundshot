@@ -3,4 +3,22 @@ side SWEDEN main-effort-hexes H3 H2
 side SWEDEN key-hexes H2 G2 I2
 side SWEDEN avoid-hexes G7
 side RUSSIA key-hexes H2 G2 I2 H3
+# Historical plan (the scenario-list toggle): the coup as biases, never
+# scripted moves. Phase 1 is the time-boxed night march past the redoubts
+# while Russian CAP is still low; phase 2 is the camp centre itself, with
+# a deadline and a loss budget. Either phase can be abandoned for the
+# fallback, which keeps playing for the VP and the camp at lower
+# aggression instead of feeding a failed coup.
+side SWEDEN phase 1 name past_the_redoubts until-turn 4 max-loss-vp 3.0
+side SWEDEN phase 1 main-effort-hexes H3 H2
+side SWEDEN phase 1 avoid-hexes G7
+side SWEDEN phase 1 aggression 1.45
+side SWEDEN phase 2 name into_the_camp until-hex-cleared H2 deadline-turn 11 max-loss-vp 3.5
+side SWEDEN phase 2 main-effort-hexes H2
+side SWEDEN phase 2 key-hexes H2 G2 I2
+side SWEDEN phase 2 aggression 1.5
+side SWEDEN phase fallback name score_the_vp
+side SWEDEN phase fallback main-effort-hexes H3 H2
+side SWEDEN phase fallback avoid-hexes G7
+side SWEDEN phase fallback aggression 1.15
 notes "Swedish coup bias: past the redoubts into the camp; biases only, never scripted"
