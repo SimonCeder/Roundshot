@@ -11,6 +11,8 @@ import com.roundshot.core.GameState;
 import com.roundshot.core.Hex;
 import com.roundshot.core.HexGrid;
 import com.roundshot.core.Leader;
+import com.roundshot.core.PendingDecision;
+import com.roundshot.core.Reaction;
 import com.roundshot.core.ScenarioDef;
 import com.roundshot.core.ScriptedDice;
 import com.roundshot.core.SeededRng;
@@ -61,7 +63,8 @@ public final class SelfTest {
         scenarioMechanismTests(dataDir);
         realDataTests(dataDir);
         scenarioTraitTests();
-        desktopLabelTests();
+        automaticReactionTests();
+        desktopLabelTests(dataDir);
         System.out.println("SelfTest: " + checks + " checks, " + failures + " failure(s)");
         if (failures > 0) System.exit(1);
         System.out.println("SelfTest PASSED");
@@ -143,7 +146,7 @@ public final class SelfTest {
                 ssr FORTIFIED_CITY effect TARGET_DICE_DELTA -2 ALL ALL TARGET_TERRAIN=TOWN,FORT
                 ssr FORTIFIED_CITY effect NO_CLOSE_OR_CHARGE_INTO TOWN,FORT
                 ssr INFANTRY_WITH_PIKES effect DICE_DRM -1 INFANTRY FIRE1,FIRE2,DEFENSIVE
-                ssr INFANTRY_WITH_PIKES effect NO_FLANK_DIE INFANTRY
+                ssr INFANTRY_WITH_PIKES effect REACTION_DRM 2 INFANTRY VS_HORSEMEN
                 ssr INFANTRY_WITH_PIKES effect NO_CLEAR_CHARGE_BONUS INFANTRY
                 ssr INFERIOR_ARTILLERY effect DICE_DELTA -1 AR FIRE,DEFENSIVE
                 ssr INFERIOR_HORSEMEN effect DICE_DELTA -1 HORSEMEN ALL
@@ -151,24 +154,14 @@ public final class SelfTest {
                 ssr MATCHLOCK_INFANTRY effect DICE_DELTA -1 INFANTRY FIRE1,FIRE2,CLOSE,DEFENSIVE
                 ssr RIGID_ARTILLERY effect MOVE_CAP_COST 2 AR
                 ssr RIGID_ARTILLERY effect RETREAT_DESTROYS AR
-                ssr ROUGH_TERRAIN_MASTERY effect DICE_DELTA 1 ALL FIRE,DEFENSIVE FROM_TERRAIN=WOODS,SWAMP,TOWN
                 ssr SUPERIOR_CHARGING_CAVALRY effect NO_FIRE CV
                 ssr SUPERIOR_CHARGING_CAVALRY effect DICE_DELTA 1 CV CLOSE,CHARGE
                 ssr SUPERIOR_HORSEMEN effect DICE_DELTA 1 HORSEMEN ALL
                 ssr VOLLEY_FIRE effect DICE_DELTA 1 INFANTRY FIRE1,DEFENSIVE MP_AT_LEAST_3
-                ssr BAYONET_ASSAULT effect DICE_DELTA 1 INFANTRY CLOSE
-                ssr BAYONET_ASSAULT effect CAP_COST_AT_MOST CLOSE 2 INFANTRY
-                ssr SHOCK_DOCTRINE effect DICE_DELTA 1 ALL CLOSE,CHARGE
-                ssr SHOCK_DOCTRINE effect CAP_COST_AT_MOST CLOSE 2 ALL
-                ssr FIERCE_SHOCK effect DICE_DELTA 1 ALL CLOSE,CHARGE
-                ssr FIERCE_SHOCK effect HIT_PER_DEFENDER_MORALE_PASS ALL
-                ssr ELUSIVE_HORSEMEN effect WITHDRAW_DRM -1 HORSEMEN
-                ssr VERY_ELUSIVE_HORSEMEN effect WITHDRAW_DRM -2 HORSEMEN
-                ssr ELUSIVE_LIGHT_HORSE effect WITHDRAW_DRM -2 HU
+                ssr ELUSIVE_HORSEMEN effect REACTION_DRM -1 HORSEMEN
+                ssr VERY_ELUSIVE_HORSEMEN effect REACTION_DRM -2 HORSEMEN
+                ssr ELUSIVE_LIGHT_HORSE effect REACTION_DRM -2 HU
                 ssr ELUSIVE_LIGHT_HORSE effect AUTO_RETREAT_FROM_INFANTRY_CLOSE HU
-                ssr TENACIOUS_LINE effect TENACITY LI
-                ssr STEADY_INFANTRY effect TARGET_DICE_DELTA -1 INFANTRY CHARGE ATTACKER=HORSEMEN
-                ssr MOUNTED_FIRE effect CHART_ROW DR LI FIRE1,FIRE2,DEFENSIVE
                 ssr UNWIELDY_CAVALRY effect UNWIELDY_CHARGE CV
                 """);
         return c;
@@ -213,17 +206,22 @@ public final class SelfTest {
         throw new IllegalStateException("No option containing '" + text + "' in " + pending.options());
     }
 
-    /** Ends the turn, declining any seize-initiative offer that follows. */
+    /** Ends the turn without attempting to seize initiative. */
     private static void endTurn(Engine e) {
         e.submit(new Command.EndTurn());
-        if (e.state().phase() == GameState.Phase.SEIZE_INITIATIVE) {
-            e.submit(new Command.DeclineSeizeInitiative());
-        }
     }
 
-    private static boolean pendingHasOption(Engine e, String text) {
-        return e.state().pending() != null
-                && e.state().pending().options().stream().anyMatch(o -> o.contains(text));
+    private static void checkProbability(double expected, double actual, String name) {
+        check(Math.abs(expected - actual) < 1e-9,
+                name + " expected=" + expected + " actual=" + actual);
+    }
+
+    private static GameEvent.DefenderReaction reactionEvent(List<GameEvent> events,
+                                                              int defenderUnitId) {
+        return events.stream()
+                .filter(ev -> ev instanceof GameEvent.DefenderReaction r
+                        && r.defenderUnitId() == defenderUnitId)
+                .map(ev -> (GameEvent.DefenderReaction) ev).findFirst().orElseThrow();
     }
 
     private static java.util.Set<String> neighbourLabels(String label) {
@@ -561,9 +559,8 @@ public final class SelfTest {
         Unit blueLi = unitAt(e9, "H5", blue);
         e9.submit(new Command.Fire(blueLi.id(), h("F5"))); // one hit: RED LI MP 4 -> 3
         checkEq(3, unitAt(e9, "F5", red).mp(), "rally setup: unit damaged");
-        e9.submit(new Command.EndTurn()); // BLUE stores CAP; seize offered to BLUE
-        checkEq(GameState.Phase.SEIZE_INITIATIVE, e9.state().phase(), "seize offered after storage");
-        e9.submit(new Command.DeclineSeizeInitiative()); // RED CAP roll = 3
+        check(e9.canAttemptSeize(), "seize possible at second side end of turn");
+        e9.submit(new Command.EndTurn()); // plain end; RED CAP roll = 3
         var rallyLeader = e9.state().leaders().stream().filter(l -> l.name().equals("Sub")).findFirst().orElseThrow();
         int cap9 = e9.state().capAvailable();
         e9.submit(new Command.Rally(rallyLeader.id(), unitAt(e9, "F5", red).id()));
@@ -699,10 +696,13 @@ public final class SelfTest {
         checkEq(1, lastDice(nat.submit(new Command.Fire(unitAt(nat, "F5", red).id(), h("G5")))).hits(),
                 "fire: natural 9 hits, natural 0 misses despite DRM");
 
-        // Hit allocation: highest MP first.
-        Engine alloc = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+        // Hit allocation: highest MP first. The SK is in woods so its
+        // automatic fire reaction can stand (D6 5 at DRM -1); the LI does
+        // not react to fire at all.
+        Engine alloc = engine("terrain H5 WOODS\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE LI mp 2 vp 1 nationality BLUENAT at H5\n"
-                + "unit BLUE SK mp 4 vp 1 nationality BLUENAT at H5\n", 3, 9, 9, 0);
+                + "unit BLUE SK mp 4 vp 1 nationality BLUENAT at H5\n", 3, 5, 9, 9, 0);
         alloc.submit(new Command.Fire(unitAt(alloc, "F5", red).id(), h("H5")));
         checkEq(2, alloc.state().aliveUnitsAt(h("H5")).stream()
                 .filter(u -> u.type() == UnitType.SK).findFirst().orElseThrow().mp(),
@@ -711,19 +711,20 @@ public final class SelfTest {
                 .filter(u -> u.type() == UnitType.LI).findFirst().orElseThrow().mp(),
                 "allocation: lower MP untouched");
 
-        // Tie: owner chooses via pending decision.
-        Engine tie = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+        // Tie: automatic bookkeeping, never an opponent decision. At equal
+        // MP and VP the lower-quality SK takes the hit and the LI is spared.
+        Engine tie = engine("terrain H5 WOODS\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE LI mp 3 vp 1 nationality BLUENAT at H5\n"
-                + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at H5\n", 3, 9, 0, 0);
+                + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at H5\n", 3, 5, 9, 0, 0);
         tie.submit(new Command.Fire(unitAt(tie, "F5", red).id(), h("H5")));
-        check(tie.state().pending() != null, "allocation tie: pending decision");
-        checkEq(blue, tie.state().pending().decidingSide(), "allocation tie: owner decides");
-        checkThrows(Exceptions.IllegalCommandException.class,
-                () -> tie.submit(new Command.EndTurn()), "pending decision blocks other commands");
-        tie.submit(new Command.ResolveDecision(1)); // second candidate = SK (unit order)
+        check(tie.state().pending() == null, "allocation tie: no pending decision");
         checkEq(2, tie.state().aliveUnitsAt(h("H5")).stream()
                 .filter(u -> u.type() == UnitType.SK).findFirst().orElseThrow().mp(),
-                "allocation tie: chosen unit takes the hit");
+                "allocation tie: least valuable tied unit takes the hit");
+        checkEq(3, tie.state().aliveUnitsAt(h("H5")).stream()
+                .filter(u -> u.type() == UnitType.LI).findFirst().orElseThrow().mp(),
+                "allocation tie: more valuable tied unit is protected");
 
         // Long-range 1-MP protection at R3 only (one battle table).
         Engine lr = engine("unit RED AR mp 4 vp 1 nationality REDNAT at F5\n"
@@ -741,8 +742,10 @@ public final class SelfTest {
                 + "unit BLUE EL mp 1 vp 1 nationality BLUENAT at G5\n", 3, 9, 0, 0, 2);
         surv.submit(new Command.Fire(unitAt(surv, "F5", red).id(), h("G5")));
         checkEq(1, unitAt(surv, "G5", blue).mp(), "survival: EL survives on D6 1-2 at 1 MP");
-        Engine noSurv = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE SK mp 1 vp 2 nationality BLUENAT at G5\n", 3, 9, 0, 0, 3);
+        // Woods let the 1-MP SK stand under fire on D6 6 (DRM -2).
+        Engine noSurv = engine("terrain G5 WOODS\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE SK mp 1 vp 2 nationality BLUENAT at G5\n", 3, 6, 9, 0, 0, 3);
         noSurv.submit(new Command.Fire(unitAt(noSurv, "F5", red).id(), h("G5")));
         check(noSurv.state().aliveUnitsAt(h("G5")).isEmpty(), "survival: SK eliminated on D6 3+");
         checkEq(2.0, noSurv.state().vpFromEliminations(red), "elimination awards unit VP");
@@ -794,44 +797,53 @@ public final class SelfTest {
         check(!rowLos.hasLineOfSight(h("F5"), h("H5")),
                 "LOS: Woods in unique intermediate G5 blocks F5-H5");
 
-        // Dragoon withdraw: stand, failed withdraw, successful withdraw + cancel.
+        // Automatic dragoon reactions to fire: stand, trapped (shaken in
+        // place), and give way followed by the attacker's own re-aim choice.
+        // DR vs LI under fire is DRM -2, so D6 5 stands and D6 1 gives way.
         Engine stand = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n", 3, 9, 0, 0);
-        stand.submit(new Command.Fire(unitAt(stand, "F5", red).id(), h("G5")));
-        check(stand.state().pending() != null, "withdraw: DR offered withdraw before fire");
-        stand.submit(new Command.ResolveDecision(1)); // Stand
-        checkEq(2, unitAt(stand, "G5", blue).mp(), "withdraw: standing DR takes fire");
-        Engine withdrawFail = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n", 3, 6, 9, 0, 0);
-        withdrawFail.submit(new Command.Fire(unitAt(withdrawFail, "F5", red).id(), h("G5")));
-        withdrawFail.submit(new Command.ResolveDecision(0)); // Withdraw, morale 6 fails
-        checkEq(h("G5"), unitAt(withdrawFail, "G5", blue).hex(), "withdraw: failed morale stays");
-        checkEq(2, unitAt(withdrawFail, "G5", blue).mp(), "withdraw: failed withdraw still takes fire");
+                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n", 3, 5, 9, 0, 0);
+        List<GameEvent> standEvents = stand.submit(
+                new Command.Fire(unitAt(stand, "F5", red).id(), h("G5")));
+        check(stand.state().pending() == null, "reaction: standing DR asks nobody anything");
+        checkEq(Reaction.Band.STAND,
+                reactionEvent(standEvents, unitAt(stand, "G5", blue).id()).band(),
+                "reaction: DR stand band logged");
+        checkEq(2, unitAt(stand, "G5", blue).mp(), "reaction: standing DR takes fire");
+        Engine trapped = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit RED GR mp 2 vp 1 nationality REDNAT at G4\n"
+                + "unit RED GR mp 2 vp 1 nationality REDNAT at G6\n"
+                + "unit RED GR mp 2 vp 1 nationality REDNAT at H5\n"
+                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n", 3, 1, 9, 0, 0);
+        List<GameEvent> trappedEvents = trapped.submit(
+                new Command.Fire(unitAt(trapped, "F5", red).id(), h("G5")));
+        check(trappedEvents.stream().anyMatch(ev -> ev instanceof GameEvent.GiveWayBlocked),
+                "reaction: trapped give-way is logged as blocked");
+        checkEq(h("G5"), unitAt(trapped, "G5", blue).hex(),
+                "reaction: trapped DR is shaken in place, no MP lost for being trapped");
+        checkEq(2, unitAt(trapped, "G5", blue).mp(),
+                "reaction: shaken DR still takes the fire itself");
         Engine withdrawOk = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n", 3, 2);
+                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n", 3, 1);
         withdrawOk.submit(new Command.Fire(unitAt(withdrawOk, "F5", red).id(), h("G5")));
-        withdrawOk.submit(new Command.ResolveDecision(0)); // Withdraw, morale 2 passes
-        check(withdrawOk.state().pending() != null, "withdraw: destination or retarget decision pending");
-        // Resolve destination choices (first option) until the target choice appears.
-        int guard = 0;
-        while (withdrawOk.state().pending() != null && guard++ < 5) {
-            var pending = withdrawOk.state().pending();
-            if (pending.options().contains("Cancel fire")) {
-                withdrawOk.submit(new Command.ResolveDecision(pending.options().size() - 1));
-            } else {
-                withdrawOk.submit(new Command.ResolveDecision(0));
-            }
-        }
-        check(withdrawOk.state().pending() == null, "withdraw: sequence completes");
+        check(withdrawOk.state().pending() instanceof PendingDecision.TargetChoice,
+                "reaction: withdrawal leaves only the attacker's re-aim choice");
+        checkEq(red, withdrawOk.state().pending().decidingSide(),
+                "reaction: re-aim belongs to the active side");
         check(withdrawOk.state().aliveUnitsAt(h("G5")).stream()
                         .noneMatch(u -> u.side().equals(blue)),
-                "withdraw: DR left the target hex");
+                "reaction: DR withdrew before any fire dice");
+        resolveOption(withdrawOk, "Cancel fire");
+        check(withdrawOk.state().pending() == null, "reaction: cancelled re-aim completes");
 
         // R1 advance choice after emptying the hex.
         Engine adv = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE GR mp 1 vp 1 nationality BLUENAT at G5\n", 3, 9, 0, 0);
         adv.submit(new Command.Fire(unitAt(adv, "F5", red).id(), h("G5")));
         check(adv.state().pending() != null, "advance: offered after R1 fire empties hex");
+        checkEq(red, adv.state().pending().decidingSide(),
+                "advance: the active side decides its own advance");
+        checkThrows(Exceptions.IllegalCommandException.class,
+                () -> adv.submit(new Command.EndTurn()), "pending decision blocks other commands");
         adv.submit(new Command.ResolveDecision(0)); // Advance
         checkEq(h("G5"), unitAt(adv, "G5", red).hex(), "advance: attacker advances");
         Engine stay = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
@@ -861,9 +873,8 @@ public final class SelfTest {
         Engine e = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n", 3, 3, 3);
         e.submit(new Command.EndTurn());
         checkEq(2, e.state().capStored(red), "storage: idle AC stores its rating");
-        e.submit(new Command.EndTurn()); // BLUE stores too; seize offered to BLUE
-        checkEq(GameState.Phase.SEIZE_INITIATIVE, e.state().phase(), "storage: seize offered to second player");
-        e.submit(new Command.DeclineSeizeInitiative());
+        check(e.canAttemptSeize(), "storage: seize possible for second player");
+        e.submit(new Command.EndTurn());
         checkEq(2, e.state().turn(), "turn counter advances");
         checkEq(4 + 2 + 2, e.state().capAvailable(), "storage: stored CAP added to next turn");
         checkEq(0, e.state().capStored(red), "storage: stored CAP consumed");
@@ -875,19 +886,18 @@ public final class SelfTest {
         checkEq(0, moved.state().capStored(red), "storage: AC that moved stores nothing");
 
         // Seize initiative: success swaps turn order, costs 1 stored CAP.
-        Engine seize = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n", 3, 3, 1, 6, 3);
+        Engine seize = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n", 3, 3, 6, 1, 3);
         seize.submit(new Command.EndTurn());
-        seize.submit(new Command.EndTurn());
-        seize.submit(new Command.AttemptSeizeInitiative()); // RED 1+2=3, BLUE 6+2=8
+        seize.submit(new Command.EndTurn(true)); // BLUE 6+2, RED 1+2
         checkEq(blue, seize.state().activeSide(), "seize: winner takes first turn");
-        checkEq(5 + 1 + 2, seize.state().capAvailable(), "seize: 1 stored CAP spent, rest consumed");
+        checkEq(blue, seize.state().initiativeHolder(), "seize: dynamic holder");
+        checkEq(5 + 2 + 2, seize.state().capAvailable(), "seize: current CAP spent, storage unchanged");
         checkEq(1, seize.state().seizeAttemptsUsed(blue), "seize: attempt counted");
 
         // Seize tie goes to the first player.
         Engine tie = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n", 3, 3, 4, 4, 3);
         tie.submit(new Command.EndTurn());
-        tie.submit(new Command.EndTurn());
-        tie.submit(new Command.AttemptSeizeInitiative()); // both 4+2
+        tie.submit(new Command.EndTurn(true)); // both 4+2
         checkEq(red, tie.state().activeSide(), "seize: tie goes to first player");
 
         // AC replacement: attempt, fail, paid retry, success.
@@ -968,63 +978,77 @@ public final class SelfTest {
 
     private static void closeCombatTests() {
         Side red = new Side("RED"), blue = new Side("BLUE");
-        // Stand: morale pass, defensive fire, attacker dice.
+        // Stand: SK vs LI in the clear is DRM -3, so only D6 6 stands.
+        // Defensive fire, then attacker dice; nobody is asked anything.
         Engine e = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at G5\n",
-                3, 2, 0, 0, 0, 9, 0, 0);
-        e.submit(new Command.CloseCombat(unitAt(e, "F5", red).id(), h("G5")));
-        check(e.state().pending() != null, "close: defender reaction decision");
-        checkEq(2, e.state().pending().options().size(), "close: LF defender may withdraw vs Infantry");
-        e.submit(new Command.ResolveDecision(0)); // Stand
+                3, 6, 0, 0, 0, 9, 0, 0);
+        int skId = unitAt(e, "G5", blue).id();
+        List<GameEvent> eEvents = e.submit(
+                new Command.CloseCombat(unitAt(e, "F5", red).id(), h("G5")));
+        checkEq(Reaction.Band.STAND, reactionEvent(eEvents, skId).band(),
+                "close: automatic stand reaction");
         checkEq(2, unitAt(e, "G5", blue).mp(), "close: attacker dice hit defender");
         checkEq(h("F5"), unitAt(e, "F5", red).hex(), "close: no advance while hex occupied");
-        check(e.state().pending() == null, "close: sequence completes");
+        check(e.state().pending() == null, "close: sequence completes with no decision");
 
-        // Failed morale: no defensive fire, retreat, mandatory advance.
+        // Shaken formed infantry: no defensive fire, automatic retreat
+        // after the attacker's dice, mandatory advance. GR vs LI is DRM -2.
         Engine retreat = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n",
-                3, 6, 0, 0, 0, 3);
-        retreat.submit(new Command.CloseCombat(unitAt(retreat, "F5", red).id(), h("G5")));
-        retreat.submit(new Command.ResolveDecision(0)); // Stand, morale 6 fails
-        check(retreat.state().pending() != null, "close retreat: destination choice pending");
-        retreat.submit(new Command.ResolveDecision(0));
+                3, 1, 0, 0, 0);
+        List<GameEvent> retreatEvents = retreat.submit(
+                new Command.CloseCombat(unitAt(retreat, "F5", red).id(), h("G5")));
+        checkEq(0L, retreatEvents.stream()
+                        .filter(ev -> ev instanceof GameEvent.DiceRolled d
+                                && d.kind() == CombatKind.DEFENSIVE).count(),
+                "close: shaken defender gives no defensive fire");
+        check(retreatEvents.stream().anyMatch(ev -> ev instanceof GameEvent.Retreated),
+                "close: shaken defender retreats automatically after the dice");
         check(retreat.state().aliveUnitsAt(h("G5")).stream().allMatch(u -> u.side().equals(red)),
                 "close retreat: defender left, attacker advanced");
         checkEq(h("G5"), unitAt(retreat, "G5", red).hex(), "close: mandatory advance into emptied hex");
+        check(retreat.state().pending() == null, "close retreat: no destination decision");
 
-        // Withdraw choice vs Infantry.
+        // Light troops giving way withdraw before any combat dice.
         Engine withdraw = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at G5\n",
-                3, 2, 3);
-        withdraw.submit(new Command.CloseCombat(unitAt(withdraw, "F5", red).id(), h("G5")));
-        withdraw.submit(new Command.ResolveDecision(1)); // Withdraw, morale 2 passes
-        if (withdraw.state().pending() != null) withdraw.submit(new Command.ResolveDecision(0));
+                + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at G5\n", 3, 1);
+        List<GameEvent> withdrawEvents = withdraw.submit(
+                new Command.CloseCombat(unitAt(withdraw, "F5", red).id(), h("G5")));
+        check(withdrawEvents.stream().noneMatch(ev -> ev instanceof GameEvent.DiceRolled),
+                "close withdraw: vacated hex means no combat dice");
         checkEq(h("G5"), unitAt(withdraw, "G5", red).hex(), "close withdraw: attacker advances");
         check(withdraw.state().units().stream()
                         .filter(u -> u.side().equals(blue)).allMatch(u -> u.mp() == 3),
                 "close withdraw: defender unharmed");
 
-        // Infantry + Cannon stack: cannon auto-passes morale if infantry passes,
-        // both defensive-fire.
+        // Infantry + cannon stack: the LI rolls and stands (DRM +1, D6 2),
+        // artillery never rolls and stands in close combat; both
+        // defensive-fire.
         Engine stack = engine("unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n"
                 + "unit BLUE AR mp 4 vp 1 nationality BLUENAT at G5\n",
                 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        stack.submit(new Command.CloseCombat(unitAt(stack, "F5", red).id(), h("G5")));
-        checkEq(1, stack.state().pending().options().size(),
-                "close: no withdraw vs Horsemen attacker");
-        List<GameEvent> stackEvents = stack.submit(new Command.ResolveDecision(0));
+        int arId = stack.state().units().stream().filter(u -> u.type() == UnitType.AR)
+                .findFirst().orElseThrow().id();
+        List<GameEvent> stackEvents = stack.submit(
+                new Command.CloseCombat(unitAt(stack, "F5", red).id(), h("G5")));
+        checkEq(0, reactionEvent(stackEvents, arId).die(),
+                "close: artillery reaction uses no die");
+        checkEq(Reaction.Band.STAND, reactionEvent(stackEvents, arId).band(),
+                "close: artillery stands");
         long defensiveRolls = stackEvents.stream()
                 .filter(ev -> ev instanceof GameEvent.DiceRolled d && d.kind() == CombatKind.DEFENSIVE).count();
         checkEq(2L, defensiveRolls, "close: both stacked defenders defensive-fire");
 
-        // Inferior Horsemen: -1 defensive fire die.
+        // Inferior Horsemen: -1 defensive fire die. DR vs LI close is
+        // DRM -1, so D6 4 stands.
         Engine infHorse = engine("ssr BLUE INFERIOR_HORSEMEN\n"
                 + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n",
-                3, 2, 0, 0, 0, 0, 0);
-        infHorse.submit(new Command.CloseCombat(unitAt(infHorse, "F5", red).id(), h("G5")));
-        List<GameEvent> ihEvents = infHorse.submit(new Command.ResolveDecision(0)); // Stand
+                3, 4, 0, 0, 0, 0, 0);
+        List<GameEvent> ihEvents = infHorse.submit(
+                new Command.CloseCombat(unitAt(infHorse, "F5", red).id(), h("G5")));
         GameEvent.DiceRolled defensive = ihEvents.stream()
                 .filter(ev -> ev instanceof GameEvent.DiceRolled d && d.kind() == CombatKind.DEFENSIVE)
                 .map(ev -> (GameEvent.DiceRolled) ev).findFirst().orElseThrow();
@@ -1033,7 +1057,8 @@ public final class SelfTest {
 
     private static void chargeTests() {
         Side red = new Side("RED"), blue = new Side("BLUE");
-        // Charge vs Infantry: morale, defensive fire, attacker dice with +1 clear bonus.
+        // Charge vs infantry: LI stands (DRM +1, D6 2), defensive fire,
+        // attacker dice with +1 clear bonus.
         Engine e = engine("unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at H5\n",
                 3, 2, 0, 0, 0, 6, 5, 0);
@@ -1044,41 +1069,63 @@ public final class SelfTest {
         checkEq(3, unitAt(e, "H5", blue).mp(), "charge: +1 clear-terrain DRM makes 6 hit");
         checkEq(1, lastDice(events).totalDrm(), "charge: horsemen clear bonus modifier");
 
-        // Charge vs Cannon: auto-fail, retreats, attacker advances.
+        // Charge vs cannon: artillery is shaken with no die, gives no
+        // defensive fire, retreats automatically after the dice, and the
+        // charger advances.
         Engine cannon = engine("unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE AR mp 4 vp 1 nationality BLUENAT at H5\n",
-                3, 0, 0, 0, 3);
-        cannon.submit(new Command.Charge(unitAt(cannon, "F5", red).id(), h("H5"), List.of(h("G5"))));
-        check(cannon.state().pending() != null, "charge vs cannon: retreat destination choice");
-        cannon.submit(new Command.ResolveDecision(0));
+                3, 0, 0, 0);
+        int cannonId = unitAt(cannon, "H5", blue).id();
+        List<GameEvent> cannonEvents = cannon.submit(
+                new Command.Charge(unitAt(cannon, "F5", red).id(), h("H5"), List.of(h("G5"))));
+        checkEq(0, reactionEvent(cannonEvents, cannonId).die(),
+                "charge vs cannon: no reaction die");
+        checkEq(Reaction.Band.GIVE_WAY, reactionEvent(cannonEvents, cannonId).band(),
+                "charge vs cannon: shaken band");
+        check(cannonEvents.stream().noneMatch(ev -> ev instanceof GameEvent.DiceRolled d
+                        && d.kind() == CombatKind.DEFENSIVE),
+                "charge vs cannon: no defensive fire");
+        check(cannon.state().pending() == null, "charge vs cannon: no retreat decision");
         checkEq(h("H5"), unitAt(cannon, "H5", red).hex(), "charge vs cannon: attacker advances");
 
-        // Horsemen withdraw from charge.
+        // Horsemen giving way to a heavier charge withdraw before combat.
+        // DR vs CV charge is DRM -2.
         Engine withdraw = engine("unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at H5\n", 3, 3);
-        withdraw.submit(new Command.Charge(unitAt(withdraw, "F5", red).id(), h("H5"), List.of(h("G5"))));
-        check(withdraw.state().pending() != null, "charge: horsemen reaction choice");
-        withdraw.submit(new Command.ResolveDecision(0)); // Withdraw, morale 3-1=2 < 4
-        if (withdraw.state().pending() != null) withdraw.submit(new Command.ResolveDecision(0));
+                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at H5\n", 3, 1);
+        List<GameEvent> withdrawEvents = withdraw.submit(
+                new Command.Charge(unitAt(withdraw, "F5", red).id(), h("H5"), List.of(h("G5"))));
+        check(withdrawEvents.stream().noneMatch(ev -> ev instanceof GameEvent.DiceRolled),
+                "charge withdraw: no combat dice in a vacated hex");
+        check(withdraw.state().pending() == null, "charge: no horsemen reaction choice");
         checkEq(h("H5"), unitAt(withdraw, "H5", red).hex(), "charge withdraw: attacker advances into vacated hex");
         check(withdraw.state().units().stream().filter(u -> u.side().equals(blue))
-                .allMatch(u -> u.mp() == 3), "charge withdraw: no hit on clear pass");
+                .allMatch(u -> u.mp() == 3), "charge withdraw: defender unharmed");
 
-        // Withdraw pass exactly equal to modified morale: suffer a hit first.
-        Engine equal = engine("unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at H5\n", 3, 5);
-        equal.submit(new Command.Charge(unitAt(equal, "F5", red).id(), h("H5"), List.of(h("G5"))));
-        equal.submit(new Command.ResolveDecision(0)); // Withdraw, 5-1=4 == morale 4
-        if (equal.state().pending() != null) equal.submit(new Command.ResolveDecision(0));
-        check(equal.state().units().stream().filter(u -> u.side().equals(blue))
-                .allMatch(u -> u.mp() == 2), "charge withdraw: equal roll suffers a hit");
+        // The same dragoons on D6 5 stand, defensive-fire and take the charge.
+        Engine stand = engine("unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at H5\n",
+                3, 5, 0, 0, 0, 9, 0, 0);
+        List<GameEvent> standEvents = stand.submit(
+                new Command.Charge(unitAt(stand, "F5", red).id(), h("H5"), List.of(h("G5"))));
+        check(standEvents.stream().anyMatch(ev -> ev instanceof GameEvent.DiceRolled d
+                        && d.kind() == CombatKind.DEFENSIVE),
+                "charge stand: standing horsemen defensive-fire");
+        checkEq(2, unitAt(stand, "H5", blue).mp(), "charge stand: defender takes the hit");
 
-        // Counter-charge: simultaneous Charge dice both ways.
+        // Firm horsemen countercharge: CV vs CV is DRM +1, so D6 4 is firm.
+        // Both charge pools are rolled before either side's hits land.
         Engine counter = engine("unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE CV mp 3 vp 1 nationality BLUENAT at H5\n",
-                3, 2, 9, 0, 0, 9, 0, 0);
-        counter.submit(new Command.Charge(unitAt(counter, "F5", red).id(), h("H5"), List.of(h("G5"))));
-        counter.submit(new Command.ResolveDecision(1)); // Counter-charge, morale 2 passes
+                3, 4, 9, 0, 0, 9, 0, 0);
+        int counterId = unitAt(counter, "H5", blue).id();
+        List<GameEvent> counterEvents = counter.submit(
+                new Command.Charge(unitAt(counter, "F5", red).id(), h("H5"), List.of(h("G5"))));
+        checkEq(Reaction.Band.FIRM, reactionEvent(counterEvents, counterId).band(),
+                "counter-charge: firm band");
+        checkEq(2L, counterEvents.stream()
+                        .filter(ev -> ev instanceof GameEvent.DiceRolled d
+                                && d.kind() == CombatKind.CHARGE).count(),
+                "counter-charge: two charge pools, no defensive fire");
         checkEq(2, unitAt(counter, "G5", red).mp(), "counter-charge: attacker takes simultaneous hit");
         checkEq(2, unitAt(counter, "H5", blue).mp(), "counter-charge: defender takes simultaneous hit");
 
@@ -1099,10 +1146,11 @@ public final class SelfTest {
 
         // Cannons are exempt from the nearest-target rule.
         // Nearer enemy at F6 (adjacent, off the F5-H5 line; a unit in G5
-        // would block LOS to H5 entirely under odd-r).
+        // would block LOS to H5 entirely under odd-r). The SK under artillery
+        // fire is DRM -3 and stands only on D6 6.
         Engine cannonFire = engine("unit RED AR mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at F6\n"
-                + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at H5\n", 3, 9, 0, 0);
+                + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at H5\n", 3, 6, 9, 0, 0);
         cannonFire.submit(new Command.Fire(unitAt(cannonFire, "F5", red).id(), h("H5")));
         checkEq(2, unitAt(cannonFire, "H5", blue).mp(), "fire: cannon may fire past nearest target");
     }
@@ -1111,12 +1159,12 @@ public final class SelfTest {
         Side red = new Side("RED");
         // Close Combat CAP: 3 for LI, 2 for CV (Actions Table).
         Engine liClose = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n", 3);
+                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n", 3, 1, 0, 0, 0);
         int cap = liClose.state().capAvailable();
         liClose.submit(new Command.CloseCombat(unitAt(liClose, "F5", red).id(), h("G5")));
         checkEq(cap - 3, liClose.state().capAvailable(), "CAP: Close Combat costs 3 for Infantry");
         Engine cvClose = engine("unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n", 3);
+                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n", 3, 1, 0, 0, 0);
         cap = cvClose.state().capAvailable();
         cvClose.submit(new Command.CloseCombat(unitAt(cvClose, "F5", red).id(), h("G5")));
         checkEq(cap - 2, cvClose.state().capAvailable(), "CAP: Close Combat costs 2 for Horsemen");
@@ -1158,43 +1206,54 @@ public final class SelfTest {
 
     private static void ambushTests() {
         Side red = new Side("RED"), blue = new Side("BLUE");
-        // Successful ambush from Woods.
+        // Automatic successful ambush from woods: no offer, no decline, and
+        // no reaction roll for the mover -- the ambush is the reaction.
         Engine e = engine("terrain G5 WOODS\n"
                 + "unit RED DR mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at G5\n",
                 3, 2, 9, 0, 0);
-        e.submit(new Command.MoveUnit(unitAt(e, "F5", red).id(), List.of(h("F6"))));
-        check(e.state().pending() != null, "ambush: offered when moving adjacent to Woods SK");
-        checkEq(blue, e.state().pending().decidingSide(), "ambush: defender decides");
-        e.submit(new Command.ResolveDecision(0)); // Ambush, die 2 succeeds
+        List<GameEvent> ambushEvents = e.submit(
+                new Command.MoveUnit(unitAt(e, "F5", red).id(), List.of(h("F6"))));
+        check(e.state().pending() == null, "ambush: automatic, never offered");
+        check(ambushEvents.stream().anyMatch(ev -> ev instanceof GameEvent.AmbushAttempt a
+                        && a.die() == 2),
+                "ambush: attempt logged with its die");
+        check(ambushEvents.stream().noneMatch(ev -> ev instanceof GameEvent.DefenderReaction),
+                "ambush: mover rolls no reaction");
         checkEq(2, unitAt(e, "F6", red).mp(), "ambush: close-combat dice hit mover");
 
-        // Declined ambush; mover continues.
-        Engine decline = engine("terrain G5 WOODS\n"
+        // A qualified ambusher always attempts it; D6 3-5 simply fails and
+        // still consumes the once-per-turn allowance.
+        Engine failed = engine("terrain G5 WOODS\n"
                 + "unit RED DR mp 3 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at G5\n", 3);
-        decline.submit(new Command.MoveUnit(unitAt(decline, "F5", red).id(), List.of(h("F6"))));
-        decline.submit(new Command.ResolveDecision(1)); // Let pass
-        checkEq(3, unitAt(decline, "F6", red).mp(), "ambush: declined, mover unharmed");
+                + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at G5\n", 3, 4);
+        int ambusherId = unitAt(failed, "G5", blue).id();
+        failed.submit(new Command.MoveUnit(unitAt(failed, "F5", red).id(), List.of(h("F6"))));
+        checkEq(3, unitAt(failed, "F6", red).mp(), "ambush: D6 4 has no effect");
+        check(failed.state().ambushUsedThisTurn().contains(ambusherId),
+                "ambush: failed attempt still consumes the allowance");
 
         // Ambush roll 6: ambusher loses 1 MP.
         Engine fumble = engine("terrain G5 WOODS\n"
                 + "unit RED DR mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at G5\n", 3, 6);
         fumble.submit(new Command.MoveUnit(unitAt(fumble, "F5", red).id(), List.of(h("F6"))));
-        fumble.submit(new Command.ResolveDecision(0));
         checkEq(2, unitAt(fumble, "G5", blue).mp(), "ambush: roll 6 costs ambusher 1 MP");
 
         // Green infantry cannot ambush; Clear terrain does not qualify.
         Engine lowQuality = engine("terrain G5 WOODS\n"
                 + "unit RED DR mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n", 3);
-        lowQuality.submit(new Command.MoveUnit(unitAt(lowQuality, "F5", red).id(), List.of(h("F6"))));
-        check(lowQuality.state().pending() == null, "ambush: Green infantry cannot ambush");
+        List<GameEvent> lowEvents = lowQuality.submit(
+                new Command.MoveUnit(unitAt(lowQuality, "F5", red).id(), List.of(h("F6"))));
+        check(lowEvents.stream().noneMatch(ev -> ev instanceof GameEvent.AmbushAttempt),
+                "ambush: Green infantry cannot ambush");
         Engine clear = engine("unit RED DR mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at G5\n", 3);
-        clear.submit(new Command.MoveUnit(unitAt(clear, "F5", red).id(), List.of(h("F6"))));
-        check(clear.state().pending() == null, "ambush: Clear terrain does not qualify");
+        List<GameEvent> clearEvents = clear.submit(
+                new Command.MoveUnit(unitAt(clear, "F5", red).id(), List.of(h("F6"))));
+        check(clearEvents.stream().noneMatch(ev -> ev instanceof GameEvent.AmbushAttempt),
+                "ambush: Clear terrain does not qualify");
     }
 
     private static void miscTests(Path dataDir) throws Exception {
@@ -1252,9 +1311,6 @@ public final class SelfTest {
             eng.submit(new Command.Fire(unitAt(eng, "F5", red).id(), h("H5")));
             eng.submit(new Command.EndTurn());
             eng.submit(new Command.EndTurn());
-            if (eng.state().phase() == GameState.Phase.SEIZE_INITIATIVE) {
-                eng.submit(new Command.DeclineSeizeInitiative());
-            }
         }
         checkEq(a.state().eventLog().toString(), b.state().eventLog().toString(),
                 "determinism: same seed + commands = same events");
@@ -1315,16 +1371,17 @@ public final class SelfTest {
                 .map(ev -> (GameEvent.DiceRolled) ev).reduce((a, b) -> b).orElseThrow();
     }
 
-    /** The 12 PAC SSRs (synthetic charts carry the real definitions). */
+    /** Scenario traits (synthetic charts carry the 15-trait catalogue). */
     private static void ssrTests() {
         Side red = new Side("RED"), blue = new Side("BLUE");
 
         // Bayonet Doctrine: Infantry +1 die in Close Combat.
         Engine bayonet = engine("ssr RED BAYONET_DOCTRINE\n"
                 + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE GR mp 4 vp 1 nationality BLUENAT at G5\n", 3, 2, 0, 0, 0, 0, 0, 0, 0);
-        bayonet.submit(new Command.CloseCombat(unitAt(bayonet, "F5", red).id(), h("G5")));
-        List<GameEvent> bayonetEvents = bayonet.submit(new Command.ResolveDecision(0));
+                + "unit BLUE GR mp 4 vp 1 nationality BLUENAT at G5\n", 3, 5, 0, 0, 0, 0, 0, 0, 0);
+        // GR vs LI is reaction DRM -2: D6 5 stands and defensive-fires.
+        List<GameEvent> bayonetEvents = bayonet.submit(
+                new Command.CloseCombat(unitAt(bayonet, "F5", red).id(), h("G5")));
         checkEq(4, diceOfKind(bayonetEvents, CombatKind.CLOSE).dice().size(),
                 "SSR Bayonet Doctrine: +1 close-combat die");
 
@@ -1373,7 +1430,7 @@ public final class SelfTest {
         Engine infHorseFire = engine("ssr RED INFERIOR_HORSEMEN\n"
                 + "unit RED DR mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE GR mp 4 vp 1 nationality BLUENAT at G5\n", 3, 0, 0);
-        // DR target is GR, no withdraw offer; attacker DR fires.
+        // Formed infantry does not react to fire; attacker DR fires.
         checkEq(2, lastDice(infHorseFire.submit(new Command.Fire(
                 unitAt(infHorseFire, "F5", red).id(), h("G5")))).dice().size(),
                 "SSR Inferior Horsemen: -1 fire die");
@@ -1392,15 +1449,16 @@ public final class SelfTest {
                 unitAt(infInf, "F5", red).id(), h("G5")))).dice().size(),
                 "SSR Inferior Infantry: -1 fire die");
 
-        // Matchlock Infantry: play-example Close Combat scope (1-MP GR rolls
-        // a single die), and assignment-level types= scope for SK.
+        // Matchlock Infantry: Close Combat scope (1-MP GR rolls a single
+        // die), and assignment-level types= scope for SK. GR vs GR is
+        // reaction DRM -1, so D6 4 stands.
         Engine matchClose = engine("ssr RED MATCHLOCK_INFANTRY\n"
                 + "unit RED GR mp 1 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE GR mp 4 vp 1 nationality BLUENAT at G5\n", 3, 2, 0, 0, 0, 0);
-        matchClose.submit(new Command.CloseCombat(unitAt(matchClose, "F5", red).id(), h("G5")));
-        checkEq(1, diceOfKind(matchClose.submit(new Command.ResolveDecision(0)),
+                + "unit BLUE GR mp 4 vp 1 nationality BLUENAT at G5\n", 3, 4, 0, 0, 0, 0);
+        checkEq(1, diceOfKind(matchClose.submit(
+                        new Command.CloseCombat(unitAt(matchClose, "F5", red).id(), h("G5"))),
                 CombatKind.CLOSE).dice().size(),
-                "SSR Matchlock: 1-MP Green infantry rolls 1 die in Close Combat (play example)");
+                "SSR Matchlock: 1-MP Green infantry rolls 1 die in Close Combat");
         Engine matchScoped = engine("ssr RED MATCHLOCK_INFANTRY types=SK\n"
                 + "unit RED SK mp 2 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE GR mp 4 vp 1 nationality BLUENAT at G5\n", 3, 0, 0);
@@ -1421,24 +1479,19 @@ public final class SelfTest {
         rigidMove.submit(new Command.MoveUnit(unitAt(rigidMove, "F5", red).id(), List.of(h("F6"))));
         checkEq(rigidCap - 2, rigidMove.state().capAvailable(),
                 "SSR Rigid Artillery: Move costs 2 CAP");
+        // Artillery stands in close combat, so the forced retreat comes
+        // from a charge: shaken with no die, then destroyed instead of
+        // retreating after the charger's dice.
         Engine rigidRetreat = engine("ssr BLUE RIGID_ARTILLERY\n"
-                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE AR mp 2 vp 1 nationality BLUENAT at G5\n", 3, 6, 0, 0, 0);
-        rigidRetreat.submit(new Command.CloseCombat(unitAt(rigidRetreat, "F5", red).id(), h("G5")));
-        rigidRetreat.submit(new Command.ResolveDecision(0)); // Stand, morale 6 fails
+                + "unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE AR mp 2 vp 1 nationality BLUENAT at H5\n", 3, 0, 0, 0);
+        rigidRetreat.submit(new Command.Charge(unitAt(rigidRetreat, "F5", red).id(),
+                h("H5"), List.of(h("G5"))));
         check(rigidRetreat.state().units().stream()
                         .filter(u -> u.side().equals(blue)).allMatch(u -> u.eliminated()),
                 "SSR Rigid Artillery: destroyed instead of retreating");
         checkEq(1.0, rigidRetreat.state().vpFromEliminations(red),
                 "SSR Rigid Artillery: elimination awards VP");
-
-        // Rough Terrain Mastery: +1 die firing from Woods.
-        Engine rough = engine("terrain F5 WOODS\nssr RED ROUGH_TERRAIN_MASTERY\n"
-                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE GR mp 4 vp 1 nationality BLUENAT at G5\n", 3, 0, 0, 0, 0);
-        checkEq(4, lastDice(rough.submit(new Command.Fire(
-                unitAt(rough, "F5", red).id(), h("G5")))).dice().size(),
-                "SSR Rough Terrain Mastery: +1 die firing from Woods");
 
         // Superior Charging Cavalry: cannot fire, +1 Close, no Defensive Fire.
         Engine supChargeFire = engine("ssr RED SUPERIOR_CHARGING_CAVALRY\n"
@@ -1450,16 +1503,17 @@ public final class SelfTest {
                 "SSR Superior Charging Cavalry: cannot fire");
         Engine supChargeClose = engine("ssr RED SUPERIOR_CHARGING_CAVALRY\n"
                 + "unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE GR mp 4 vp 1 nationality BLUENAT at G5\n", 3, 2, 0, 0, 0, 0, 0, 0, 0);
-        supChargeClose.submit(new Command.CloseCombat(unitAt(supChargeClose, "F5", red).id(), h("G5")));
-        checkEq(4, diceOfKind(supChargeClose.submit(new Command.ResolveDecision(0)),
+                + "unit BLUE GR mp 4 vp 1 nationality BLUENAT at G5\n", 3, 5, 0, 0, 0, 0, 0, 0, 0);
+        checkEq(4, diceOfKind(supChargeClose.submit(
+                        new Command.CloseCombat(unitAt(supChargeClose, "F5", red).id(), h("G5"))),
                 CombatKind.CLOSE).dice().size(),
                 "SSR Superior Charging Cavalry: +1 Close Combat die");
         Engine supChargeDef = engine("ssr BLUE SUPERIOR_CHARGING_CAVALRY\n"
                 + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE CV mp 3 vp 1 nationality BLUENAT at G5\n", 3, 2, 0, 0, 0);
-        supChargeDef.submit(new Command.CloseCombat(unitAt(supChargeDef, "F5", red).id(), h("G5")));
-        List<GameEvent> supDefEvents = supChargeDef.submit(new Command.ResolveDecision(0));
+        // CV vs LI is reaction DRM +1: D6 2 stands, but the trait bars fire.
+        List<GameEvent> supDefEvents = supChargeDef.submit(
+                new Command.CloseCombat(unitAt(supChargeDef, "F5", red).id(), h("G5")));
         checkEq(0L, supDefEvents.stream()
                         .filter(ev -> ev instanceof GameEvent.DiceRolled d && d.kind() == CombatKind.DEFENSIVE)
                         .count(),
@@ -1509,50 +1563,53 @@ public final class SelfTest {
         }
     }
 
-    /** Shipped transcribed data: charts, terrain, units, SSRs, Kalisz. */
     // ------------------------------------------------ displacement chains
 
     private static void displacementTests() {
         Side red = new Side("RED"), blue = new Side("BLUE");
-        // Retreat into a full friendly hex displaces a unit, which retreats
-        // in turn; both morale-check (displaced fails: still moves, -1 MP).
-        Engine e = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+        // Automatic destinations heavily penalise displacing a friendly
+        // unit, so these cases block the plain exits with enemy units: the
+        // scored displacement is then the only legal way out. The SK gives
+        // way to LI close combat (DRM -3, D6 1) and withdraws before dice.
+        String blockers = "unit RED GR mp 2 vp 1 nationality REDNAT at G4\n"
+                + "unit RED GR mp 2 vp 1 nationality REDNAT at G6\n";
+
+        // Withdraw into a full friendly hex displaces the less valuable
+        // occupant (AR rather than LI), which retreats in turn; both
+        // morale-check (displaced fails: still moves, -1 MP).
+        Engine e = engine(blockers
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE SK mp 2 vp 1 nationality BLUENAT at G5\n"
                 + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at H5\n"
                 + "unit BLUE AR mp 4 vp 1 nationality BLUENAT at H5\n",
-                3, 6, 0, 0, 0, 2, 5);
-        int arId = unitAt(e, "H5", blue).id() == 4 ? 4 : 3;
-        // Identify the AR by type for the option label.
-        arId = e.state().units().stream().filter(u -> u.type() == UnitType.AR)
+                3, 1, 2, 5, 2);
+        int arId = e.state().units().stream().filter(u -> u.type() == UnitType.AR)
                 .findFirst().orElseThrow().id();
-        e.submit(new Command.CloseCombat(unitAt(e, "F5", red).id(), h("G5")));
-        e.submit(new Command.ResolveDecision(0)); // Stand, morale 6 fails, dice miss
-        check(pendingHasOption(e, "H5 (displace unit #" + arId + ")"),
-                "displacement: full-hex destination offered with displaced unit named");
-        check(pendingHasOption(e, "G4") && pendingHasOption(e, "G6"),
-                "displacement: plain destinations still offered alongside");
-        resolveOption(e, "H5 (displace unit #" + arId + ")");
-        // Retreater morale 2 passes, displaced AR morale 5 fails (-1 MP);
-        // displaced unit then chooses its own retreat hex.
-        check(e.state().pending() != null
-                        && e.state().pending().description().contains("displaced"),
-                "displacement: displaced unit chooses its retreat hex");
-        List<GameEvent> events = resolveOption(e, "I5");
-        check(events.stream().anyMatch(ev -> ev instanceof GameEvent.UnitDisplaced),
-                "displacement: UnitDisplaced event emitted");
-        checkEq(h("H5"), e.state().units().stream()
-                        .filter(u -> u.type() == UnitType.SK && u.side().equals(blue)).findFirst().orElseThrow().hex(),
-                "displacement: retreating unit ends in the vacated hex");
+        int skId = unitAt(e, "G5", blue).id();
+        checkEq(h("H5"), e.automaticRetreatDestination(skId, h("F5")),
+                "displacement: scored destination is the full friendly hex");
+        // Reaction 1; retreater morale 2 passes, displaced AR morale 5
+        // fails (-1 MP), then the SK checks again next to the blockers.
+        List<GameEvent> events = e.submit(
+                new Command.CloseCombat(unitAt(e, "F5", red).id(), h("G5")));
+        check(events.stream().anyMatch(ev -> ev instanceof GameEvent.UnitDisplaced d
+                        && d.unitId() == arId),
+                "displacement: less valuable occupant displaced, event emitted");
+        checkEq(h("H5"), e.state().unitById(skId).hex(),
+                "displacement: withdrawing unit ends in the vacated slot");
         Unit ar = e.state().unitById(arId);
         checkEq(h("I5"), ar.hex(), "displacement: displaced unit retreated in turn");
         checkEq(3, ar.mp(), "displacement: failed morale check still moves but loses 1 MP");
         checkEq(h("G5"), unitAt(e, "G5", red).hex(),
                 "displacement: attacker advances after the chain completes");
-        check(e.state().pending() == null, "displacement: sequence completes");
+        check(e.state().pending() == null, "displacement: no destination decisions");
         check(e.state().checkInvariants().isEmpty(), "displacement: invariants hold");
 
-        // Two-deep chain: displaced unit displaces a third unit.
-        Engine chain = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+        // Two-deep chain: every exit of the first full hex is full too, so
+        // the displaced AR displaces a third unit in the safest hex (I5,
+        // away from the blockers), and that SK retreats toward its friends.
+        Engine chain = engine(blockers
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE SK mp 2 vp 1 nationality BLUENAT at G5\n"
                 + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at H5\n"
                 + "unit BLUE AR mp 4 vp 1 nationality BLUENAT at H5\n"
@@ -1562,58 +1619,60 @@ public final class SelfTest {
                 + "unit BLUE SK mp 2 vp 1 nationality BLUENAT at H4\n"
                 + "unit BLUE CV mp 3 vp 1 nationality BLUENAT at H6\n"
                 + "unit BLUE SK mp 2 vp 1 nationality BLUENAT at H6\n",
-                3, 6, 0, 0, 0, 2, 2, 2, 2);
+                3, 1, 2, 2, 2, 2, 2);
+        int chainSkId = unitAt(chain, "G5", blue).id();
         int chainArId = chain.state().units().stream().filter(u -> u.type() == UnitType.AR)
                 .findFirst().orElseThrow().id();
         int i5SkId = chain.state().aliveUnitsAt(h("I5")).stream()
                 .filter(u -> u.type() == UnitType.SK).findFirst().orElseThrow().id();
         chain.submit(new Command.CloseCombat(unitAt(chain, "F5", red).id(), h("G5")));
-        chain.submit(new Command.ResolveDecision(0));
-        resolveOption(chain, "H5 (displace unit #" + chainArId + ")");
-        check(pendingHasOption(chain, "I5 (displace unit #" + i5SkId + ")"),
-                "displacement chain: second-level displacement offered");
-        resolveOption(chain, "I5 (displace unit #" + i5SkId + ")");
-        resolveOption(chain, "J5");
-        checkEq(h("J5"), chain.state().unitById(i5SkId).hex(),
+        checkEq(h("I6"), chain.state().unitById(i5SkId).hex(),
                 "displacement chain: third unit retreated");
         checkEq(h("I5"), chain.state().unitById(chainArId).hex(),
                 "displacement chain: second unit ends in third unit's hex");
-        checkEq(h("H5"), chain.state().units().stream()
-                        .filter(u -> u.type() == UnitType.SK && u.side().equals(blue)).findFirst().orElseThrow().hex(),
+        checkEq(h("H5"), chain.state().unitById(chainSkId).hex(),
                 "displacement chain: first unit ends in second unit's hex");
-        check(chain.state().pending() == null, "displacement chain: completes");
+        check(chain.state().pending() == null, "displacement chain: completes unaided");
         check(chain.state().checkInvariants().isEmpty(), "displacement chain: invariants hold");
 
         // Viability/loop guard: a displacement whose displaced unit has no
-        // legal retreat (all exits enemy-occupied or not farther away) is
-        // not offered at all.
-        Engine blocked = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+        // legal retreat does not count as a destination at all. With the
+        // plain exits blocked too, the SK is trapped: shaken before the
+        // dice, then its forced retreat has nowhere to go and costs 1 MP.
+        Engine blocked = engine(blockers
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE SK mp 2 vp 1 nationality BLUENAT at G5\n"
                 + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at H5\n"
                 + "unit BLUE AR mp 4 vp 1 nationality BLUENAT at H5\n"
                 + "unit RED GR mp 2 vp 1 nationality REDNAT at I5\n"
                 + "unit RED GR mp 2 vp 1 nationality REDNAT at H4\n"
                 + "unit RED GR mp 2 vp 1 nationality REDNAT at H6\n",
-                3, 6, 0, 0, 0);
-        blocked.submit(new Command.CloseCombat(unitAt(blocked, "F5", red).id(), h("G5")));
-        blocked.submit(new Command.ResolveDecision(0));
-        check(!pendingHasOption(blocked, "displace"),
-                "displacement guard: non-viable displacement not offered");
-        check(pendingHasOption(blocked, "G4") && pendingHasOption(blocked, "G6"),
-                "displacement guard: plain destinations remain");
+                3, 1, 0, 0, 0);
+        int blockedSkId = unitAt(blocked, "G5", blue).id();
+        check(blocked.automaticRetreatDestination(blockedSkId, h("F5")) == null,
+                "displacement guard: non-viable displacement is not a destination");
+        List<GameEvent> blockedEvents = blocked.submit(
+                new Command.CloseCombat(unitAt(blocked, "F5", red).id(), h("G5")));
+        check(blockedEvents.stream().anyMatch(ev -> ev instanceof GameEvent.GiveWayBlocked),
+                "displacement guard: trapped unit shaken instead of withdrawing");
+        checkEq(h("G5"), blocked.state().unitById(blockedSkId).hex(),
+                "displacement guard: forced retreat with no destination stays in place");
+        checkEq(1, blocked.state().unitById(blockedSkId).mp(),
+                "displacement guard: forced retreat with no destination loses 1 MP");
+        check(blocked.state().pending() == null, "displacement guard: completes unaided");
 
         // Retreater eliminated by its displacement morale check: the
         // displacement is aborted and the displaced unit never moves/checks.
-        Engine abort = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+        Engine abort = engine(blockers
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE SK mp 1 vp 1 nationality BLUENAT at G5\n"
                 + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at H5\n"
                 + "unit BLUE AR mp 4 vp 1 nationality BLUENAT at H5\n",
-                3, 6, 0, 0, 0, 6, 3); // last: SK survival roll fails
+                3, 1, 6, 3); // reaction, displacement morale 6, SK survival fails
         int abortArId = abort.state().units().stream().filter(u -> u.type() == UnitType.AR)
                 .findFirst().orElseThrow().id();
-        abort.submit(new Command.CloseCombat(unitAt(abort, "F5", red).id(), h("G5")));
-        abort.submit(new Command.ResolveDecision(0));
-        List<GameEvent> abortEvents = resolveOption(abort, "H5 (displace unit #" + abortArId + ")");
+        List<GameEvent> abortEvents = abort.submit(
+                new Command.CloseCombat(unitAt(abort, "F5", red).id(), h("G5")));
         check(abort.state().units().stream().filter(u -> u.type() == UnitType.SK && u.side().equals(blue))
                         .allMatch(u -> u.eliminated()),
                 "displacement abort: retreater eliminated by failed check at 1 MP");
@@ -1626,93 +1685,95 @@ public final class SelfTest {
         checkEq(h("G5"), unitAt(abort, "G5", red).hex(),
                 "displacement abort: attacker still advances");
 
-        // Adjacency-to-enemy check after displacement: displaced unit ends
-        // adjacent to another enemy and checks again.
-        Engine adj = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+        // Adjacency-to-enemy check after displacement: the fort at I5 is
+        // the safest scored exit despite the enemy at J5, and ending next
+        // to that enemy costs a further morale check.
+        Engine adj = engine("terrain I5 FORT\n" + blockers
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE SK mp 2 vp 1 nationality BLUENAT at G5\n"
                 + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at H5\n"
                 + "unit BLUE AR mp 2 vp 1 nationality BLUENAT at H5\n"
                 + "unit RED GR mp 2 vp 1 nationality REDNAT at J5\n",
-                3, 6, 0, 0, 0, 2, 2, 6);
+                3, 1, 2, 2, 6, 2);
         int adjArId = adj.state().units().stream().filter(u -> u.type() == UnitType.AR)
                 .findFirst().orElseThrow().id();
         adj.submit(new Command.CloseCombat(unitAt(adj, "F5", red).id(), h("G5")));
-        adj.submit(new Command.ResolveDecision(0));
-        resolveOption(adj, "H5 (displace unit #" + adjArId + ")");
-        resolveOption(adj, "I5"); // adjacent to RED GR at J5; morale 6 fails
+        checkEq(h("I5"), adj.state().unitById(adjArId).hex(),
+                "displacement adjacency: safest scored exit chosen");
         checkEq(1, adj.state().unitById(adjArId).mp(),
                 "displacement adjacency: further morale check on enemy adjacency, -1 MP");
 
-        // Leader free-withdraw: leader stacked with a withdrawing Dragoon
-        // may accompany it, then the attacker re-aims or cancels.
+        // A leader stacked with a withdrawing unit follows it automatically
+        // when no friendly unit remains; only the attacker's re-aim is asked.
+        // The rating-1 leader makes the DR reaction DRM -1, D6 1 gives way.
         Engine leaderWithdraw = engine(
                 "leader BLUE BlueSub rating 1 subordinateRating 1 role SUBORDINATE nationality BLUENAT charismatic false at G5\n"
                 + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n",
-                3, 2);
-        leaderWithdraw.submit(new Command.Fire(unitAt(leaderWithdraw, "F5", red).id(), h("G5")));
-        resolveOption(leaderWithdraw, "Withdraw"); // morale 2 passes
-        resolveOption(leaderWithdraw, "H5");
-        check(leaderWithdraw.state().pending() != null
-                        && leaderWithdraw.state().pending().description().contains("withdraw free"),
-                "leader withdraw: free-withdraw choice offered");
-        List<GameEvent> lwEvents = resolveOption(leaderWithdraw, "withdraws with the unit");
+                3, 1);
+        int leaderDrId = unitAt(leaderWithdraw, "G5", blue).id();
+        List<GameEvent> lwEvents = leaderWithdraw.submit(
+                new Command.Fire(unitAt(leaderWithdraw, "F5", red).id(), h("G5")));
         check(lwEvents.stream().anyMatch(ev -> ev instanceof GameEvent.LeaderWithdrew),
                 "leader withdraw: LeaderWithdrew event");
-        checkEq(h("H5"), leaderWithdraw.state().leaders().stream()
+        checkEq(leaderWithdraw.state().unitById(leaderDrId).hex(),
+                leaderWithdraw.state().leaders().stream()
                         .filter(l -> l.name().equals("BlueSub")).findFirst().orElseThrow().hex(),
-                "leader withdraw: leader accompanies the unit");
+                "leader withdraw: leader accompanies the unit unaided");
+        checkEq(red, leaderWithdraw.state().pending().decidingSide(),
+                "leader withdraw: only the active side's re-aim is pending");
         resolveOption(leaderWithdraw, "Cancel fire");
         check(leaderWithdraw.state().pending() == null, "leader withdraw: sequence completes");
 
-        // Leader declines: stays in the vacated hex.
+        // A friendly unit remaining in the hex keeps the leader there.
         Engine leaderStays = engine(
                 "leader BLUE BlueSub rating 1 subordinateRating 1 role SUBORDINATE nationality BLUENAT charismatic false at G5\n"
                 + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n",
-                3, 2);
-        leaderStays.submit(new Command.Fire(unitAt(leaderStays, "F5", red).id(), h("G5")));
-        resolveOption(leaderStays, "Withdraw");
-        resolveOption(leaderStays, "H5");
-        resolveOption(leaderStays, "stays");
+                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n",
+                3, 1);
+        List<GameEvent> staysEvents = leaderStays.submit(
+                new Command.Fire(unitAt(leaderStays, "F5", red).id(), h("G5")));
+        check(staysEvents.stream().noneMatch(ev -> ev instanceof GameEvent.LeaderWithdrew),
+                "leader withdraw: no following while a friendly unit remains");
         checkEq(h("G5"), leaderStays.state().leaders().stream()
                         .filter(l -> l.name().equals("BlueSub")).findFirst().orElseThrow().hex(),
-                "leader withdraw: declining leader stays");
+                "leader withdraw: leader stays with the remaining unit");
         resolveOption(leaderStays, "Cancel fire");
 
-        // Skirmish move-first through an ambush pause, then fire.
+        // Skirmish move-first through an automatic ambush, then fire. The
+        // ambush dice miss; the woods SK then stands to the fire itself
+        // (reaction DRM +1, D6 2).
         Engine skirmishAmbush = engine("terrain G6 WOODS\n"
                 + "unit RED SK mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at G6\n",
-                3, 1, 0, 0, 0, 9, 0, 0);
-        skirmishAmbush.submit(new Command.Skirmish(unitAt(skirmishAmbush, "F5", red).id(),
-                false, List.of(h("F6")), h("G6")));
-        check(skirmishAmbush.state().pending() != null
-                        && skirmishAmbush.state().pending().description().contains("Ambush"),
-                "skirmish ambush: move-first pauses for ambush offer");
-        resolveOption(skirmishAmbush, "Ambush"); // die 1 succeeds, dice miss
+                3, 1, 0, 0, 0, 2, 9, 0, 0);
+        List<GameEvent> skirmishEvents = skirmishAmbush.submit(
+                new Command.Skirmish(unitAt(skirmishAmbush, "F5", red).id(),
+                        false, List.of(h("F6")), h("G6")));
+        check(skirmishEvents.stream().anyMatch(ev -> ev instanceof GameEvent.AmbushAttempt),
+                "skirmish ambush: move-first triggers the automatic ambush");
         checkEq(2, unitAt(skirmishAmbush, "G6", blue).mp(),
-                "skirmish ambush: fire resolves after the ambush pause");
-        check(skirmishAmbush.state().pending() == null, "skirmish ambush: completes");
+                "skirmish ambush: fire resolves after the ambush");
+        check(skirmishAmbush.state().pending() == null, "skirmish ambush: completes unaided");
 
-        // Skirmish move-first through a lone-leader placement tie, then fire.
-        Engine skirmishLeader = engine(
-                "leader BLUE BlueSub rating 1 subordinateRating 1 role SUBORDINATE nationality BLUENAT charismatic false at G5\n"
+        // Skirmish move-first through automatic lone-leader placement, then
+        // fire. Both friendly units are two hexes away; the woods hex wins
+        // the placement score.
+        Engine skirmishLeader = engine("terrain I5 WOODS\n"
+                + "leader BLUE BlueSub rating 1 subordinateRating 1 role SUBORDINATE nationality BLUENAT charismatic false at G5\n"
                 + "unit RED SK mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at I5\n"
                 + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G3\n",
                 3, 9, 0, 0);
         skirmishLeader.submit(new Command.Skirmish(unitAt(skirmishLeader, "F5", red).id(),
                 false, List.of(h("G5")), h("I5")));
-        check(skirmishLeader.state().pending() != null
-                        && skirmishLeader.state().pending().description().contains("leader"),
-                "skirmish leader: move-first pauses for leader placement tie");
-        resolveOption(skirmishLeader, "I5");
         checkEq(h("I5"), skirmishLeader.state().leaders().stream()
                         .filter(l -> l.name().equals("BlueSub")).findFirst().orElseThrow().hex(),
-                "skirmish leader: leader placed with chosen unit");
+                "skirmish leader: leader placed by score, not by a player");
         checkEq(2, unitAt(skirmishLeader, "I5", blue).mp(),
                 "skirmish leader: fire resolves after placement");
+        check(skirmishLeader.state().pending() == null, "skirmish leader: completes unaided");
     }
 
     // ------------------------------------------- entrenchment / hill gating
@@ -2000,17 +2061,17 @@ public final class SelfTest {
         Engine retreat = engine("impassable RIVER\nterrain G5 RIVER\n"
                 + "unit RED LI mp 4 vp 1 nationality REDNAT at G4\n"
                 + "unit BLUE GR mp 2 vp 1 nationality BLUENAT at F5\n",
-                3, 3, 3, 6, 0, 0, 0);
+                3, 3, 3, 1, 0, 0, 0);
         endTurn(retreat); // RED passes
         retreat.submit(new Command.MoveUnit(unitAt(retreat, "F5", blue).id(), List.of(h("G5"))));
         endTurn(retreat); // BLUE done, RED turn
+        // G6 would outscore both entry-side hexes if crossing were legal,
+        // so the scored destination being F6 proves it is excluded.
+        checkEq(h("F6"), retreat.automaticRetreatDestination(
+                        unitAt(retreat, "G5", blue).id(), h("G4")),
+                "impassable retreat: far-side destination excluded from scoring");
+        // GR in a river vs LI is reaction DRM -3: D6 1 shaken, dice miss.
         retreat.submit(new Command.CloseCombat(unitAt(retreat, "G4", red).id(), h("G5")));
-        retreat.submit(new Command.ResolveDecision(0)); // Stand, morale 6 fails, dice miss
-        check(!pendingHasOption(retreat, "G6"),
-                "impassable retreat: far-side retreat destination is not offered");
-        check(pendingHasOption(retreat, "F5") && pendingHasOption(retreat, "F6"),
-                "impassable retreat: entry-side retreat destinations are offered");
-        resolveOption(retreat, "F6");
         checkEq(h("F6"), retreat.state().units().stream()
                         .filter(u -> u.side().equals(blue)).findFirst().orElseThrow().hex(),
                 "impassable retreat: unit retreats to the entry side");
@@ -2037,14 +2098,13 @@ public final class SelfTest {
         Engine advance = engine("impassable RIVER\nterrain G5 RIVER\n"
                 + "unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE GR mp 2 vp 1 nationality BLUENAT at H5\n",
-                3, 3, 3, 6, 0, 0, 0);
+                3, 3, 3, 1, 0, 0, 0);
         int cvId = unitAt(advance, "F5", red).id();
         advance.submit(new Command.MoveUnit(cvId, List.of(h("G5"))));
         endTurn(advance);
         endTurn(advance);
-        advance.submit(new Command.CloseCombat(cvId, h("H5")));
-        advance.submit(new Command.ResolveDecision(0)); // Stand, morale 6 fails, dice miss
-        List<GameEvent> advanceEvents = resolveOption(advance, "I5");
+        // GR vs CV is reaction DRM -2: D6 1 shaken, dice miss, retreat.
+        List<GameEvent> advanceEvents = advance.submit(new Command.CloseCombat(cvId, h("H5")));
         check(advanceEvents.stream().anyMatch(ev -> ev instanceof GameEvent.AdvanceBlocked),
                 "impassable advance: blocked advance is logged");
         checkEq(h("G5"), advance.state().unitById(cvId).hex(),
@@ -2175,13 +2235,11 @@ public final class SelfTest {
         // One trait catalogue: era SSRs and doctrine/quality traits alike.
         checkEq(java.util.Set.of("BAYONET_DOCTRINE", "FORTIFIED_CITY", "INFANTRY_WITH_PIKES",
                         "INFERIOR_ARTILLERY", "INFERIOR_HORSEMEN", "INFERIOR_INFANTRY",
-                        "MATCHLOCK_INFANTRY", "RIGID_ARTILLERY", "ROUGH_TERRAIN_MASTERY",
+                        "MATCHLOCK_INFANTRY", "RIGID_ARTILLERY",
                         "SUPERIOR_CHARGING_CAVALRY", "SUPERIOR_HORSEMEN", "VOLLEY_FIRE",
-                        "BAYONET_ASSAULT", "SHOCK_DOCTRINE", "FIERCE_SHOCK",
                         "ELUSIVE_HORSEMEN", "VERY_ELUSIVE_HORSEMEN", "ELUSIVE_LIGHT_HORSE",
-                        "TENACIOUS_LINE", "STEADY_INFANTRY", "MOUNTED_FIRE",
                         "UNWIELDY_CAVALRY"),
-                charts.ssrDefs().keySet(), "real traits: exactly the 22 catalogue entries");
+                charts.ssrDefs().keySet(), "real traits: exactly the 15 catalogue entries");
 
         // Kalisz test scenario setup.
         ScenarioDef kalisz = shipped.scenarios().get(0);
@@ -2218,8 +2276,9 @@ public final class SelfTest {
                 """;
         Engine elDef = new Engine(DataLoader.parseScenario("el.scenario", elText),
                 charts, new ScriptedDice(3, 2, 0, 0, 0, 0, 0, 0, 0));
-        elDef.submit(new Command.CloseCombat(unitAt(elDef, "F5", new Side("RED")).id(), h("G5")));
-        List<GameEvent> elEvents = elDef.submit(new Command.ResolveDecision(0));
+        // EL vs LI is reaction DRM +2 (pikes help only vs horsemen): D6 2 stands.
+        List<GameEvent> elEvents = elDef.submit(
+                new Command.CloseCombat(unitAt(elDef, "F5", new Side("RED")).id(), h("G5")));
         GameEvent.DiceRolled defensive = diceOfKind(elEvents, CombatKind.DEFENSIVE);
         checkEq(7, defensive.threshold(), "EL Defensive Fire: FIRE1 threshold 7+");
         checkEq(4, defensive.dice().size(), "EL Defensive Fire: 3+1 Elite dice at 3 MP");
@@ -2383,9 +2442,9 @@ public final class SelfTest {
         // Capture on close-combat advance into the emptied baggage hex.
         Engine advance = engine("baggage BLUE at G5 vp 1 nationality BLUENAT\n"
                 + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE GR mp 1 vp 1 nationality BLUENAT at G5\n", 3, 6, 9, 0, 0);
+                + "unit BLUE GR mp 1 vp 1 nationality BLUENAT at G5\n", 3, 1, 9, 0, 0);
+        // 1-MP GR vs LI is reaction DRM -3: shaken, no defensive fire, dice kill.
         advance.submit(new Command.CloseCombat(unitAt(advance, "F5", red).id(), h("G5")));
-        advance.submit(new Command.ResolveDecision(0)); // Stand, morale 6 fails, dice kill GR
         check(advance.state().baggage().get(0).destroyed(),
                 "baggage: captured on close-combat advance");
         checkEq(h("G5"), unitAt(advance, "G5", red).hex(), "baggage: attacker advanced into the hex");
@@ -2395,11 +2454,10 @@ public final class SelfTest {
         // Capture by a retreating enemy unit.
         Engine retreat = engine("baggage RED at H5 vp 1 nationality REDNAT\n"
                 + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE GR mp 2 vp 1 nationality BLUENAT at G5\n", 3, 6, 0, 0, 0);
+                + "unit BLUE GR mp 2 vp 1 nationality BLUENAT at G5\n", 3, 1, 0, 0, 0);
+        // Shaken GR, dice miss; enemy baggage makes H5 the scored retreat.
         retreat.submit(new Command.CloseCombat(unitAt(retreat, "F5", red).id(), h("G5")));
-        retreat.submit(new Command.ResolveDecision(0)); // Stand, morale fails, dice miss
-        check(retreat.state().pending() != null, "baggage: retreat destination choice pending");
-        resolveOption(retreat, "H5");
+        check(retreat.state().pending() == null, "baggage: retreat needs no decision");
         check(retreat.state().baggage().get(0).destroyed(),
                 "baggage: captured by retreating enemy unit");
         checkEq(1.0, retreat.state().totalVp(blue), "baggage: retreat capture scores VP");
@@ -2592,9 +2650,12 @@ public final class SelfTest {
                 "nationality SSR: Fortified City applies to Russian occupants");
         Engine fortSaxon = engine("terrain G5 TOWN\nssr BLUE FORTIFIED_CITY nationality=RUSSIA\n"
                 + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE GR mp 4 vp 1 nationality SAXONY at G5\n", 3);
-        fortSaxon.submit(new Command.CloseCombat(unitAt(fortSaxon, "F5", red).id(), h("G5")));
-        check(fortSaxon.state().pending() != null,
+                + "unit BLUE GR mp 4 vp 1 nationality SAXONY at G5\n", 3, 3, 0, 0, 0, 0, 0, 0);
+        // GR in a town vs LI is reaction DRM 0: D6 3 stands.
+        List<GameEvent> fortSaxonEvents = fortSaxon.submit(
+                new Command.CloseCombat(unitAt(fortSaxon, "F5", red).id(), h("G5")));
+        check(fortSaxonEvents.stream().anyMatch(ev -> ev instanceof GameEvent.DiceRolled d
+                        && d.kind() == CombatKind.CLOSE),
                 "nationality SSR: Fortified City does not apply to Saxon occupants");
 
         // types= and nationality= compose, in either order; stray/duplicate
@@ -2654,8 +2715,8 @@ public final class SelfTest {
                 "ambush-achieved RED types=GR\n",
                 "ambush-achieved RED types=XX throughTurn 1\n",
                 "ssr RED terrains=WOODS\n",
-                "ssr RED ROUGH_TERRAIN_MASTERY terrains=WOODS terrains=SWAMP\n",
-                "ssr RED ROUGH_TERRAIN_MASTERY terrains=FOO\n",
+                "ssr RED SUPERIOR_HORSEMEN terrains=WOODS terrains=SWAMP\n",
+                "ssr RED SUPERIOR_HORSEMEN terrains=FOO\n",
                 "victory RED escaped-at-least 0\n",
                 "victory RED escaped-at-least 2 including-type XX\n",
                 "victory RED escaped-at-least 2 foo GR\n",
@@ -2673,7 +2734,7 @@ public final class SelfTest {
                 vphex-group RED terrain TOWN per 2 vp 1
                 exit-hex RED M9
                 ambush-achieved RED types=GR,SK throughTurn 1
-                ssr RED ROUGH_TERRAIN_MASTERY types=HU terrains=WOODS,SWAMP
+                ssr RED SUPERIOR_HORSEMEN types=HU terrains=WOODS,SWAMP
                 victory-all RED escaped-at-least 2 including-type GR
                 """);
         checkEq(Boolean.FALSE, parsed.terrainEffectOverrides().get(TerrainType.SWAMP).stop(),
@@ -2725,7 +2786,8 @@ public final class SelfTest {
         // Charge pathing through overridden terrain (stop + LOS both lifted).
         Engine chargeThrough = engine("terrain G5 WOODS\nterrain-effects WOODS stop false blocksLos false\n"
                 + "unit RED CV mp 3 vp 1 nationality REDNAT at E5\n"
-                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at H5\n", 3, 6, 0, 0, 0);
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at H5\n", 3, 3, 0, 0, 0, 0, 0, 0);
+        // LI vs CV is reaction DRM +1: D6 3 stands, defensive and charge dice miss.
         chargeThrough.submit(new Command.Charge(unitAt(chargeThrough, "E5", red).id(),
                 h("H5"), List.of(h("F5"), h("G5"))));
         check(!chargeThrough.state().aliveUnitsAt(h("G5")).isEmpty(),
@@ -2811,12 +2873,15 @@ public final class SelfTest {
                 "fortified-city: protects either side's occupants");
         Engine townNotFort = engine("terrain G5 TOWN\nfortified-city H5\n"
                 + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n", 3);
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n", 3, 1, 0, 0, 0, 0, 0, 0);
         checkEq(3, townNotFort.previewCombat(unitAt(townNotFort, "F5", red).id(),
                         CombatKind.FIRE1, h("G5")).diceCount(),
                 "fortified-city: other Town hexes do not count");
-        townNotFort.submit(new Command.CloseCombat(unitAt(townNotFort, "F5", red).id(), h("G5")));
-        check(townNotFort.state().pending() != null,
+        // LI in a town vs LI is reaction DRM +3: even D6 1 stands.
+        List<GameEvent> townEvents = townNotFort.submit(
+                new Command.CloseCombat(unitAt(townNotFort, "F5", red).id(), h("G5")));
+        check(townEvents.stream().anyMatch(ev -> ev instanceof GameEvent.DiceRolled d
+                        && d.kind() == CombatKind.CLOSE),
                 "fortified-city: Close Combat into a non-fortified Town is allowed");
         Engine fortNoStack = engine("terrain G5 FORT\nfortified-city G5\nssr BLUE FORTIFIED_CITY\n"
                 + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
@@ -2825,25 +2890,37 @@ public final class SelfTest {
                         CombatKind.FIRE1, h("G5")).diceCount(),
                 "fortified-city: hex property and SSR assignment do not stack -2 twice");
 
-        // ---- SSR terrains= scope replaces definition terrain list
-        Engine roughWoods = engine("terrain F5 WOODS\nssr RED ROUGH_TERRAIN_MASTERY types=HU terrains=WOODS,SWAMP\n"
+        // ---- SSR terrains= scope replaces a definition terrain list.
+        // No shipped trait is terrain-conditioned, so the mechanism is
+        // exercised with a synthetic definition (new traits are data).
+        ChartData terrainCharts = syntheticCharts();
+        DataLoader.parseSsr(terrainCharts, "ssr.txt",
+                "ssr ROUGH_GROUND_HORSEMEN effect DICE_DELTA 1 HORSEMEN ALL"
+                        + " FROM_TERRAIN=WOODS,SWAMP,TOWN\n");
+        Engine roughWoods = new Engine(scenario(
+                "terrain F5 WOODS\nssr RED ROUGH_GROUND_HORSEMEN types=HU terrains=WOODS,SWAMP\n"
                 + "unit RED HU mp 2 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n", 3);
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n"),
+                terrainCharts, new ScriptedDice(3));
         checkEq(4, roughWoods.previewCombat(unitAt(roughWoods, "F5", red).id(),
                         CombatKind.FIRE1, h("G5")).diceCount(),
                 "SSR terrains=: listed terrain grants the bonus");
-        Engine roughTownScoped = engine("terrain F5 TOWN\nssr RED ROUGH_TERRAIN_MASTERY types=HU terrains=WOODS,SWAMP\n"
+        Engine roughTownScoped = new Engine(scenario(
+                "terrain F5 TOWN\nssr RED ROUGH_GROUND_HORSEMEN types=HU terrains=WOODS,SWAMP\n"
                 + "unit RED HU mp 2 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n", 3);
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n"),
+                terrainCharts, new ScriptedDice(3));
         checkEq(3, roughTownScoped.previewCombat(unitAt(roughTownScoped, "F5", red).id(),
                         CombatKind.FIRE1, h("G5")).diceCount(),
-                "SSR terrains=: unlisted Town grants no bonus (scoped Hussars)");
-        Engine roughTownUnscoped = engine("terrain F5 TOWN\nssr RED ROUGH_TERRAIN_MASTERY types=HU\n"
+                "SSR terrains=: assignment list replaces the definition list");
+        Engine roughTownUnscoped = new Engine(scenario(
+                "terrain F5 TOWN\nssr RED ROUGH_GROUND_HORSEMEN types=HU\n"
                 + "unit RED HU mp 2 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n", 3);
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n"),
+                terrainCharts, new ScriptedDice(3));
         checkEq(4, roughTownUnscoped.previewCombat(unitAt(roughTownUnscoped, "F5", red).id(),
                         CombatKind.FIRE1, h("G5")).diceCount(),
-                "SSR terrains=: unscoped assignment keeps definition terrains (unscoped form)");
+                "SSR terrains=: unscoped assignment keeps definition terrains");
 
         // ---- ignore-entrenchment
         String ignoreRule = "ignore-entrenchment RED nationality=POLAND types=CV\n"
@@ -2903,7 +2980,7 @@ public final class SelfTest {
         Engine ignoreCharge = engine("ignore-entrenchment RED nationality=POLAND types=CV\n"
                 + "terrain F5 ENTRENCHMENT facing 3\n"
                 + "unit RED CV mp 3 vp 1 nationality POLAND at E5\n"
-                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at H5\n", 3, 6, 0, 0, 0);
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at H5\n", 3, 3, 0, 0, 0, 0, 0, 0);
         ignoreCharge.submit(new Command.Charge(unitAt(ignoreCharge, "E5", red).id(),
                 h("H5"), List.of(h("F5"), h("G5"))));
         check(!ignoreCharge.state().aliveUnitsAt(h("G5")).isEmpty(),
@@ -3020,33 +3097,33 @@ public final class SelfTest {
                 + "unit RED CV mp 3 vp 1 nationality REDNAT at E5\n"
                 + "unit BLUE GR mp 2 vp 1 nationality BLUENAT at G5\n",
                 3, 9, 0, 0); // CAP, then close dice; a D6 roll of 9 would be invalid
-        achieved.submit(new Command.MoveUnit(unitAt(achieved, "F5", red).id(), List.of(h("F6"))));
-        check(achieved.state().pending() != null,
-                "ambush-achieved: Green infantry is an eligible ambusher on turn 1");
-        List<GameEvent> achievedEvents = achieved.submit(new Command.ResolveDecision(0));
+        List<GameEvent> achievedEvents = achieved.submit(
+                new Command.MoveUnit(unitAt(achieved, "F5", red).id(), List.of(h("F6"))));
+        check(achieved.state().pending() == null,
+                "ambush-achieved: automatic, never offered");
         checkEq(2, unitAt(achieved, "F6", red).mp(),
                 "ambush-achieved: automatic success, close dice hit the mover");
         check(achievedEvents.stream().anyMatch(e -> e instanceof GameEvent.AmbushAttempt a
                         && a.die() == 0 && a.outcome().contains("achieved")),
                 "ambush-achieved: event records no die roll (die 0)");
-        achieved.submit(new Command.MoveUnit(unitAt(achieved, "E5", red).id(), List.of(h("F5"))));
-        check(achieved.state().pending() == null,
+        List<GameEvent> secondMoveEvents = achieved.submit(
+                new Command.MoveUnit(unitAt(achieved, "E5", red).id(), List.of(h("F5"))));
+        check(secondMoveEvents.stream().noneMatch(ev -> ev instanceof GameEvent.AmbushAttempt),
                 "ambush-achieved: once-per-unit-per-turn limit still applies");
         Engine achievedExpired = engine("terrain G5 WOODS\nambush-achieved BLUE types=GR,SK throughTurn 1\n"
                 + "unit RED DR mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE GR mp 2 vp 1 nationality BLUENAT at G5\n", 3, 3, 3);
         endTurn(achievedExpired); // BLUE turn 1
         endTurn(achievedExpired); // turn 2 RED (seize declined)
-        achievedExpired.submit(new Command.MoveUnit(unitAt(achievedExpired, "F5", red).id(),
-                List.of(h("F6"))));
-        check(achievedExpired.state().pending() == null,
+        List<GameEvent> expiredEvents = achievedExpired.submit(
+                new Command.MoveUnit(unitAt(achievedExpired, "F5", red).id(), List.of(h("F6"))));
+        check(expiredEvents.stream().noneMatch(ev -> ev instanceof GameEvent.AmbushAttempt),
                 "ambush-achieved: expired after throughTurn (Green infantry cannot ambush)");
         Engine achievedScoped = engine("terrain G5 WOODS\nambush-achieved BLUE types=GR throughTurn 1\n"
                 + "unit RED DR mp 3 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE SK mp 2 vp 1 nationality BLUENAT at G5\n", 3, 6);
         achievedScoped.submit(new Command.MoveUnit(unitAt(achievedScoped, "F5", red).id(),
-                List.of(h("F6"))));
-        achievedScoped.submit(new Command.ResolveDecision(0)); // normal roll 6: fumble
+                List.of(h("F6")))); // automatic normal roll 6: fumble
         checkEq(1, unitAt(achievedScoped, "G5", blue).mp(),
                 "ambush-achieved: non-matching type still rolls (6 loses 1 MP)");
 
@@ -3076,86 +3153,38 @@ public final class SelfTest {
         checkEq(3, eNone.previewCombat(unitAt(eNone, "F5", red).id(), CombatKind.CLOSE, h("G5")).diceCount(),
                 "trait: unassigned trait does nothing");
 
-        // BAYONET_ASSAULT: infantry die and Close cost cap; nationality is
-        // only a scenario data token narrowing the assignment.
-        Engine eAssault = engine("ssr RED BAYONET_ASSAULT nationality=REDNAT\n" + liVsLi, 5);
-        Unit assault = unitAt(eAssault, "F5", red);
-        checkEq(4, eAssault.previewCombat(assault.id(), CombatKind.CLOSE, h("G5")).diceCount(),
-                "trait: BAYONET_ASSAULT +1 die Close");
-        checkEq(2, eAssault.capCost(new Command.CloseCombat(assault.id(), h("G5"))),
-                "trait: BAYONET_ASSAULT Close costs at most 2 CAP");
-        Engine eScopedOut = engine("ssr RED BAYONET_ASSAULT nationality=OTHERNAT\n" + liVsLi, 5);
-        checkEq(3, eScopedOut.capCost(new Command.CloseCombat(
-                        unitAt(eScopedOut, "F5", red).id(), h("G5"))),
-                "trait: nationality data token scopes the assignment");
-
-        // SHOCK_DOCTRINE: all units, Close and Charge dice, Close cost cap.
-        Engine eShock = engine("ssr RED SHOCK_DOCTRINE\n" + liVsLi, 5);
-        Unit shock = unitAt(eShock, "F5", red);
-        checkEq(4, eShock.previewCombat(shock.id(), CombatKind.CLOSE, h("G5")).diceCount(),
-                "trait: SHOCK_DOCTRINE +1 die Close");
-        checkEq(2, eShock.capCost(new Command.CloseCombat(shock.id(), h("G5"))),
-                "trait: SHOCK_DOCTRINE Close costs at most 2 CAP");
-        Engine eShockCv = engine("ssr RED SHOCK_DOCTRINE\n"
-                + "unit RED CV mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n", 5);
-        checkEq(4, eShockCv.previewCombat(unitAt(eShockCv, "F5", red).id(),
-                        CombatKind.CHARGE, h("G5")).diceCount(),
-                "trait: SHOCK_DOCTRINE +1 die Charge for horsemen too");
-
-        // STEADY_INFANTRY: horsemen charging infantry -1 die, fire unaffected.
-        Engine eSteady = engine("ssr BLUE STEADY_INFANTRY\n"
-                + "unit RED CV mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n", 5);
-        Unit cvSteady = unitAt(eSteady, "F5", red);
-        checkEq(2, eSteady.previewCombat(cvSteady.id(), CombatKind.CHARGE, h("G5")).diceCount(),
-                "trait: STEADY_INFANTRY -1 die vs horsemen charge");
-        checkEq(3, eSteady.previewCombat(cvSteady.id(), CombatKind.FIRE1, h("G5")).diceCount(),
-                "trait: STEADY_INFANTRY does not affect fire");
-
-        // TENACIOUS_LINE: LI destroyed, D6=1 remains at 1 MP.
-        Engine eTen = engine("ssr BLUE TENACIOUS_LINE\n"
-                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE LI mp 1 vp 1 nationality BLUENAT at H5\n", 5, 9, 1, 1, 1);
-        eTen.submit(new Command.Fire(unitAt(eTen, "F5", red).id(), h("H5")));
-        Unit tenLi = unitAt(eTen, "H5", blue);
-        check(tenLi.alive() && tenLi.mp() == 1, "trait: TENACIOUS_LINE keeps LI at 1 MP on D6=1");
-
-        // MOUNTED_FIRE: DR uses the LI row (custom cells).
-        ChartData charts = syntheticCharts();
-        charts.putBattleCell(UnitType.LI, CombatKind.FIRE1,
-                new ChartData.BattleCell(7, 5, null));
-        charts.putBattleCell(UnitType.DR, CombatKind.FIRE1,
-                new ChartData.BattleCell(7, 2, null));
-        Engine eDr = new Engine(scenario("ssr RED MOUNTED_FIRE\n"
-                + "unit RED DR mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n"),
-                charts, new ScriptedDice(5));
-        checkEq(5, eDr.previewCombat(unitAt(eDr, "F5", red).id(), CombatKind.FIRE1, h("G5")).diceCount(),
-                "trait: MOUNTED_FIRE uses LI row");
-
-        // Withdraw DRMs: DR at 3 MP passes on 4 with -1 and on 5 with -2
-        // (natural 6 always fails morale, so the -2 case cannot use 6).
-        for (String[] c : new String[][]{{"ELUSIVE_HORSEMEN", "4"},
-                {"VERY_ELUSIVE_HORSEMEN", "5"}}) {
+        // Elusive reaction DRMs: DR under LI fire starts at DRM -2, so
+        // -1 still gives way on D6 5 and -2 gives way on every die.
+        for (String[] c : new String[][]{{"ELUSIVE_HORSEMEN", "5", "-3"},
+                {"VERY_ELUSIVE_HORSEMEN", "6", "-4"}}) {
             Engine eW = engine("ssr BLUE " + c[0] + "\n"
                     + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                     + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n",
                     5, Integer.parseInt(c[1]));
+            checkEq(Integer.parseInt(c[2]), eW.previewReaction(
+                            unitAt(eW, "G5", blue).id(), unitAt(eW, "F5", red).id(),
+                            Reaction.Kind.FIRE).totalDrm(),
+                    "trait: " + c[0] + " reaction DRM in the preview pipeline");
             eW.submit(new Command.Fire(unitAt(eW, "F5", red).id(), h("G5")));
-            resolveOption(eW, "Withdraw");
-            if (eW.state().pending() != null) eW.submit(new Command.ResolveDecision(0));
             check(eW.state().aliveUnitsAt(h("G5")).stream()
                             .noneMatch(u -> u.side().equals(blue)),
-                    "trait: " + c[0] + " withdraw DRM helps DR withdraw");
+                    "trait: " + c[0] + " makes the DR give way");
+            checkEq(red, eW.state().pending().decidingSide(),
+                    "trait: " + c[0] + " leaves only the attacker's re-aim");
+            resolveOption(eW, "Cancel fire");
         }
 
         // ELUSIVE_LIGHT_HORSE auto-retreat vs Infantry Close Combat.
         Engine eHu = engine("ssr BLUE ELUSIVE_LIGHT_HORSE\n"
                 + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit BLUE HU mp 4 vp 1 nationality BLUENAT at G5\n", 5);
-        eHu.submit(new Command.CloseCombat(unitAt(eHu, "F5", red).id(), h("G5")));
-        if (eHu.state().pending() != null) eHu.submit(new Command.ResolveDecision(0));
+        int huId = unitAt(eHu, "G5", blue).id();
+        List<GameEvent> huEvents = eHu.submit(
+                new Command.CloseCombat(unitAt(eHu, "F5", red).id(), h("G5")));
+        checkEq(0, reactionEvent(huEvents, huId).die(),
+                "trait: ELUSIVE_LIGHT_HORSE automatic retreat uses no die");
+        check(eHu.state().pending() == null,
+                "trait: ELUSIVE_LIGHT_HORSE asks nobody anything");
         check(eHu.state().aliveUnitsAt(h("G5")).stream()
                         .noneMatch(u -> u.side().equals(blue)),
                 "trait: ELUSIVE_LIGHT_HORSE auto-retreats from Infantry Close Combat");
@@ -3168,17 +3197,6 @@ public final class SelfTest {
         Unit cv = unitAt(eUnw, "E5", red);
         eUnw.submit(new Command.Charge(cv.id(), h("G5"), List.of(h("F5"))));
         checkEq(2, cv.mp(), "trait: UNWIELDY_CAVALRY takes hit on failed morale");
-
-        // FIERCE_SHOCK: +1 die, attacker hit when defender passes morale.
-        Engine eFierce = engine("ssr RED FIERCE_SHOCK\n" + liVsLi,
-                5, 1, 1, 1, 1, 1, 1, 1, 1);
-        Unit fierce = unitAt(eFierce, "F5", red);
-        checkEq(4, eFierce.previewCombat(fierce.id(), CombatKind.CLOSE, h("G5")).diceCount(),
-                "trait: FIERCE_SHOCK +1 die Close");
-        eFierce.submit(new Command.CloseCombat(fierce.id(), h("G5")));
-        resolveOption(eFierce, "Stand");
-        checkEq(3, fierce.mp(), "trait: FIERCE_SHOCK hit when opponent passes morale");
-        check(eFierce.state().checkInvariants().isEmpty(), "traits: invariants hold");
 
         // GR is low-quality INFANTRY: 2-MP dice cap, INFANTRY trait scopes,
         // stacking, charge/close reactions.
@@ -3213,21 +3231,602 @@ public final class SelfTest {
                 () -> eMiBag.submit(new Command.MoveUnit(
                         unitAt(eMiBag, "F5", red).id(), List.of(h("G5")))),
                 "GR infantry: baggage may not stack with GR");
-        // Charge defence: morale check and defensive fire, no auto-failure.
+        // Charge defence: GR vs CV is reaction DRM -3, so only D6 6 stands
+        // and defensive-fires; formed infantry is never auto-shaken.
         Engine eMiCharge = engine("unit RED CV mp 3 vp 1 nationality REDNAT at E5\n"
                 + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n",
-                5, 1, 9, 0, 0, 0, 0, 0);
+                5, 6, 9, 0, 0, 0, 0, 0);
         Unit charger = unitAt(eMiCharge, "E5", red);
         eMiCharge.submit(new Command.Charge(charger.id(), h("G5"), List.of(h("F5"))));
-        checkEq(2, charger.mp(), "GR infantry: defensive fire vs charge after morale pass");
+        checkEq(2, charger.mp(), "GR infantry: defensive fire vs charge after standing");
         check(unitAt(eMiCharge, "G5", blue).alive(),
-                "GR infantry: passed morale, holds the hex vs charge");
-        // Close defence: no withdraw option against infantry.
+                "GR infantry: stood, holds the hex vs charge");
+        // Close defence: formed infantry never withdraws before combat.
+        // GR vs LI is DRM -2; D6 1 is shaken in the hex, and only the
+        // attacker's dice can move it (here they miss, so it retreats after).
         Engine eMiClose = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
-                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n", 5);
-        eMiClose.submit(new Command.CloseCombat(unitAt(eMiClose, "F5", red).id(), h("G5")));
-        checkEq(1, eMiClose.state().pending().options().size(),
-                "GR infantry: no withdraw from infantry close combat");
+                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n", 5, 1, 0, 0, 0);
+        List<GameEvent> miCloseEvents = eMiClose.submit(
+                new Command.CloseCombat(unitAt(eMiClose, "F5", red).id(), h("G5")));
+        check(miCloseEvents.stream().noneMatch(ev -> ev instanceof GameEvent.Withdrew),
+                "GR infantry: never withdraws before close combat");
+        check(miCloseEvents.stream().anyMatch(ev -> ev instanceof GameEvent.Retreated),
+                "GR infantry: shaken retreat happens after the dice");
+        check(eMiClose.state().pending() == null, "GR infantry: no reaction decision");
+    }
+
+    // -------------------------------------- automatic reactions / initiative
+
+    private static String seizeScenario(int turns, int redRating, int blueRating,
+                                        String extra) {
+        return "scenario Seize\n"
+                + "turns " + turns + "\n"
+                + "first RED\n"
+                + "side RED baseCap 0\n"
+                + "side BLUE baseCap 0\n"
+                + "leader RED RedAC rating " + redRating
+                + " subordinateRating 1 role ARMY_COMMANDER nationality REDNAT"
+                + " charismatic false at A1\n"
+                + "leader BLUE BlueAC rating " + blueRating
+                + " subordinateRating 1 role ARMY_COMMANDER nationality BLUENAT"
+                + " charismatic false at M9\n"
+                + "victory RED vp-at-least 99\n"
+                + "victory BLUE vp-at-least 99\n"
+                + "timeout DRAW\n" + extra;
+    }
+
+    private static Engine seizeEngine(int turns, int redRating, int blueRating,
+                                      String extra, int... dice) {
+        return new Engine(DataLoader.parseScenario("seize.scenario",
+                seizeScenario(turns, redRating, blueRating, extra)),
+                syntheticCharts(), new ScriptedDice(dice));
+    }
+
+    /**
+     * The no-input turn in detail: exact reaction probabilities from the
+     * engine's own DRM pipeline, automatic bookkeeping, ambush chains,
+     * end-of-turn seize initiative, and the pruned trait catalogue.
+     */
+    private static void automaticReactionTests() {
+        Side red = new Side("RED"), blue = new Side("BLUE");
+
+        // Headline probabilities. HU vs CV charge in the clear: weight -2,
+        // doctrine -1, clear vs heavier horsemen -1, charged by heavier -1.
+        Engine hu = engine("unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE HU mp 2 vp 0.5 nationality BLUENAT at G5\n", 3);
+        Reaction.Preview huPreview = hu.previewReaction(unitAt(hu, "G5", blue).id(),
+                unitAt(hu, "F5", red).id(), Reaction.Kind.CHARGE);
+        checkEq(-5, huPreview.totalDrm(), "reaction odds: HU vs CV clear charge DRM -5");
+        checkProbability(1.0, huPreview.giveWayProbability(),
+                "reaction odds: HU vs CV clear charge always gives way");
+        check(huPreview.modifiers().stream().anyMatch(m -> m.name().startsWith("Weight"))
+                        && huPreview.modifiers().stream()
+                                .anyMatch(m -> m.name().startsWith("Doctrine"))
+                        && huPreview.modifiers().stream()
+                                .anyMatch(m -> m.name().equals("Terrain (CLEAR)"))
+                        && huPreview.modifiers().stream()
+                                .anyMatch(m -> m.name().equals("Charged by heavier troops")),
+                "reaction odds: every DRM is named");
+
+        // SK in woods vs LI close combat: -2 -1 +3 = 0, an even three ways.
+        Engine skWoods = engine("terrain G5 WOODS\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE SK mp 2 vp 1 nationality BLUENAT at G5\n", 3);
+        Reaction.Preview skPreview = skWoods.previewReaction(
+                unitAt(skWoods, "G5", blue).id(), unitAt(skWoods, "F5", red).id(),
+                Reaction.Kind.CLOSE);
+        checkEq(0, skPreview.totalDrm(), "reaction odds: SK woods vs LI close DRM 0");
+        checkProbability(1.0 / 3, skPreview.giveWayProbability(),
+                "reaction odds: SK woods gives way 33%");
+        checkProbability(1.0 / 3, skPreview.standProbability(),
+                "reaction odds: SK woods stands 33%");
+        checkProbability(1.0 / 3, skPreview.firmProbability(),
+                "reaction odds: SK woods firm 33%");
+
+        // CV vs CV charge: doctrine +1 only.
+        Engine cvCv = engine("unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE CV mp 3 vp 1 nationality BLUENAT at G5\n", 3);
+        Reaction.Preview cvPreview = cvCv.previewReaction(
+                unitAt(cvCv, "G5", blue).id(), unitAt(cvCv, "F5", red).id(),
+                Reaction.Kind.CHARGE);
+        checkProbability(1.0 / 6, cvPreview.giveWayProbability(),
+                "reaction odds: CV vs CV gives way 17%");
+        checkProbability(1.0 / 3, cvPreview.standProbability(),
+                "reaction odds: CV vs CV stands 33%");
+        checkProbability(1.0 / 2, cvPreview.firmProbability(),
+                "reaction odds: CV vs CV countercharges 50%");
+
+        // GR vs CV charge: weight -1, doctrine -1, heavier charger -1.
+        Engine grCv = engine("unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE GR mp 2 vp 0.5 nationality BLUENAT at G5\n", 3);
+        Reaction.Preview grPreview = grCv.previewReaction(
+                unitAt(grCv, "G5", blue).id(), unitAt(grCv, "F5", red).id(),
+                Reaction.Kind.CHARGE);
+        checkProbability(5.0 / 6, grPreview.giveWayProbability(),
+                "reaction odds: GR vs CV shaken 83%");
+        checkProbability(1.0 / 6, grPreview.standProbability(),
+                "reaction odds: GR vs CV stands only on D6 6");
+        checkProbability(0.0, grPreview.firmProbability(),
+                "reaction odds: GR vs CV is never firm");
+
+        // Pikes: +2 against horsemen only, no flank or infantry effect.
+        Engine pikes = engine("ssr BLUE INFANTRY_WITH_PIKES\n"
+                + "unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at H5\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n", 3);
+        Reaction.Preview pikesVsHorse = pikes.previewReaction(
+                unitAt(pikes, "G5", blue).id(), unitAt(pikes, "F5", red).id(),
+                Reaction.Kind.CHARGE);
+        checkEq(3, pikesVsHorse.totalDrm(),
+                "reaction traits: pikes +2 and doctrine +1 vs cavalry");
+        checkProbability(0.0, pikesVsHorse.giveWayProbability(),
+                "reaction traits: pike LI never gives way to CV");
+        check(pikesVsHorse.modifiers().stream()
+                        .anyMatch(m -> m.name().equals("INFANTRY_WITH_PIKES") && m.value() == 2),
+                "reaction traits: pikes DRM named");
+        Reaction.Preview pikesVsFoot = pikes.previewReaction(
+                unitAt(pikes, "G5", blue).id(), unitAt(pikes, "H5", red).id(),
+                Reaction.Kind.CLOSE);
+        checkEq(1, pikesVsFoot.totalDrm(),
+                "reaction traits: pikes do nothing against infantry");
+        check(pikesVsFoot.modifiers().stream()
+                        .noneMatch(m -> m.name().equals("INFANTRY_WITH_PIKES")),
+                "reaction traits: no pike modifier against infantry");
+
+        // Elusive traits shift the same CV-vs-CV roll down by 1 or 2.
+        for (Object[] c : new Object[][]{{"ELUSIVE_HORSEMEN", 0},
+                {"VERY_ELUSIVE_HORSEMEN", -1}}) {
+            Engine elusive = engine("ssr BLUE " + c[0] + "\n"
+                    + "unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
+                    + "unit BLUE CV mp 3 vp 1 nationality BLUENAT at G5\n", 3);
+            checkEq(c[1], elusive.previewReaction(unitAt(elusive, "G5", blue).id(),
+                            unitAt(elusive, "F5", red).id(), Reaction.Kind.CHARGE).totalDrm(),
+                    "reaction traits: " + c[0] + " DRM");
+        }
+        Engine lightHorse = engine("ssr BLUE ELUSIVE_LIGHT_HORSE\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit RED CV mp 3 vp 1 nationality REDNAT at H5\n"
+                + "unit BLUE HU mp 2 vp 0.5 nationality BLUENAT at G5\n", 3);
+        Reaction.Preview auto = lightHorse.previewReaction(
+                unitAt(lightHorse, "G5", blue).id(), unitAt(lightHorse, "F5", red).id(),
+                Reaction.Kind.CLOSE);
+        check(!auto.rolls() && auto.automaticBand() == Reaction.Band.GIVE_WAY,
+                "reaction traits: elusive light horse gives way to infantry with no die");
+        checkEq(-6, lightHorse.previewReaction(unitAt(lightHorse, "G5", blue).id(),
+                        unitAt(lightHorse, "H5", red).id(), Reaction.Kind.CLOSE).totalDrm(),
+                "reaction traits: elusive light horse -2 also applies vs cavalry");
+
+        // Leaders: rating 1-2 gives +1, 3-4 gives +2, foreign leaders give
+        // nothing unless exempt, and only the best applicable leader counts.
+        Engine led = engine(
+                "leader BLUE Sub rating 3 subordinateRating 1 role SUBORDINATE nationality BLUENAT charismatic false at G5\n"
+                + "leader BLUE Sub2 rating 2 subordinateRating 1 role SUBORDINATE nationality BLUENAT charismatic false at G5\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n", 3);
+        Reaction.Preview ledPreview = led.previewReaction(
+                unitAt(led, "G5", blue).id(), unitAt(led, "F5", red).id(),
+                Reaction.Kind.CLOSE);
+        checkEq(1, ledPreview.totalDrm(),
+                "reaction leader: DR -1 plus best leader +2, leaders do not stack");
+        check(ledPreview.modifiers().stream()
+                        .anyMatch(m -> m.name().equals("Leader (Sub)") && m.value() == 2),
+                "reaction leader: rating-3 leader named at +2");
+        Engine foreignLed = engine(
+                "leader BLUE Sub rating 3 subordinateRating 1 role SUBORDINATE nationality FOREIGN charismatic false at G5\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n", 3);
+        checkEq(-1, foreignLed.previewReaction(unitAt(foreignLed, "G5", blue).id(),
+                        unitAt(foreignLed, "F5", red).id(), Reaction.Kind.CLOSE).totalDrm(),
+                "reaction leader: foreign leader gives no DRM");
+        Engine exemptLed = engine(
+                "leader BLUE Sub rating 3 subordinateRating 1 role SUBORDINATE nationality FOREIGN charismatic false foreignLeaderExempt true at G5\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n", 3);
+        checkEq(1, exemptLed.previewReaction(unitAt(exemptLed, "G5", blue).id(),
+                        unitAt(exemptLed, "F5", red).id(), Reaction.Kind.CLOSE).totalDrm(),
+                "reaction leader: foreign-exempt leader gives the DRM");
+
+        // Terrain is the position itself; entrenchment only across the works.
+        for (Object[] c : new Object[][]{{"HILL", 2}, {"WOODS", 3}, {"TOWN", 3},
+                {"FORT", 4}, {"SWAMP", 0}, {"RIVER", 0}, {"BRIDGE", 0}}) {
+            Engine terrain = engine("terrain G5 " + c[0] + "\n"
+                    + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                    + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n", 3);
+            checkEq(c[1], terrain.previewReaction(unitAt(terrain, "G5", blue).id(),
+                            unitAt(terrain, "F5", red).id(), Reaction.Kind.CLOSE).totalDrm(),
+                    "reaction terrain: LI in " + c[0]);
+        }
+        Engine works = engine("terrain G5 ENTRENCHMENT facing 3\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at H5\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n", 3);
+        checkEq(3, works.previewReaction(unitAt(works, "G5", blue).id(),
+                        unitAt(works, "F5", red).id(), Reaction.Kind.CLOSE).totalDrm(),
+                "reaction terrain: entrenchment +2 across the works");
+        checkEq(1, works.previewReaction(unitAt(works, "G5", blue).id(),
+                        unitAt(works, "H5", red).id(), Reaction.Kind.CLOSE).totalDrm(),
+                "reaction terrain: no entrenchment DRM from behind");
+        Engine oneMp = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE LI mp 1 vp 1 nationality BLUENAT at G5\n", 3);
+        checkEq(0, oneMp.previewReaction(unitAt(oneMp, "G5", blue).id(),
+                        unitAt(oneMp, "F5", red).id(), Reaction.Kind.CLOSE).totalDrm(),
+                "reaction: 1 MP is -1");
+
+        // Who rolls at all: fire drives off only the light screen, and
+        // artillery never rolls.
+        Engine who = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE CV mp 3 vp 1 nationality BLUENAT at G5\n"
+                + "unit BLUE AR mp 2 vp 1 nationality BLUENAT at G5\n", 3, 0, 0, 0);
+        int whoCvId = who.state().units().stream().filter(u -> u.type() == UnitType.CV)
+                .findFirst().orElseThrow().id();
+        int whoArId = who.state().units().stream().filter(u -> u.type() == UnitType.AR)
+                .findFirst().orElseThrow().id();
+        int whoAttackerId = unitAt(who, "F5", red).id();
+        check(!who.previewReaction(whoCvId, whoAttackerId, Reaction.Kind.FIRE).rolls(),
+                "reaction: CV does not react to fire");
+        check(!who.previewReaction(whoArId, whoAttackerId, Reaction.Kind.FIRE).rolls()
+                        && who.previewReaction(whoArId, whoAttackerId, Reaction.Kind.CLOSE)
+                                .automaticBand() == Reaction.Band.STAND
+                        && who.previewReaction(whoArId, whoAttackerId, Reaction.Kind.CHARGE)
+                                .automaticBand() == Reaction.Band.GIVE_WAY,
+                "reaction: artillery stands to fire/close, shaken by charge, never rolls");
+        List<GameEvent> whoEvents = who.submit(new Command.Fire(whoAttackerId, h("G5")));
+        check(whoEvents.stream().noneMatch(ev -> ev instanceof GameEvent.DefenderReaction),
+                "reaction: fire at CV+AR rolls no reactions");
+
+        // All reactions in a hex are rolled before anyone withdraws, so a
+        // leader following one unit cannot change another unit's roll.
+        Engine both = engine(
+                "leader BLUE Sub rating 1 subordinateRating 1 role SUBORDINATE nationality BLUENAT charismatic false at G5\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n"
+                + "unit BLUE SK mp 2 vp 1 nationality BLUENAT at G5\n", 3, 1, 1);
+        List<GameEvent> bothEvents = both.submit(
+                new Command.Fire(unitAt(both, "F5", red).id(), h("G5")));
+        int lastReaction = -1, firstWithdraw = Integer.MAX_VALUE;
+        for (int i = 0; i < bothEvents.size(); i++) {
+            if (bothEvents.get(i) instanceof GameEvent.DefenderReaction) lastReaction = i;
+            if (bothEvents.get(i) instanceof GameEvent.Withdrew) {
+                firstWithdraw = Math.min(firstWithdraw, i);
+            }
+        }
+        checkEq(2L, bothEvents.stream()
+                        .filter(ev -> ev instanceof GameEvent.DefenderReaction).count(),
+                "reaction order: both light defenders react");
+        check(lastReaction < firstWithdraw,
+                "reaction order: every roll precedes every withdrawal");
+        resolveOption(both, "Cancel fire");
+
+        // Re-aimed fire provokes no second reaction.
+        Engine reaim = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE DR mp 3 vp 1 nationality BLUENAT at G5\n", 3, 1, 9, 0, 0);
+        int reaimDrId = unitAt(reaim, "G5", blue).id();
+        reaim.submit(new Command.Fire(unitAt(reaim, "F5", red).id(), h("G5")));
+        Hex withdrawnTo = reaim.state().unitById(reaimDrId).hex();
+        List<GameEvent> reaimEvents = resolveOption(reaim, HexGrid.label(withdrawnTo));
+        check(reaimEvents.stream().noneMatch(ev -> ev instanceof GameEvent.DefenderReaction),
+                "reaction: re-aimed fire rolls no second reaction");
+        checkEq(2, reaim.state().unitById(reaimDrId).mp(),
+                "reaction: re-aimed fire still hits the withdrawn unit");
+
+        // Defensive fire never provokes a reaction either.
+        Engine defensive = engine("unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n",
+                3, 2, 9, 0, 0, 0, 0, 0);
+        List<GameEvent> defensiveEvents = defensive.submit(
+                new Command.CloseCombat(unitAt(defensive, "F5", red).id(), h("G5")));
+        checkEq(1L, defensiveEvents.stream()
+                        .filter(ev -> ev instanceof GameEvent.DefenderReaction).count(),
+                "reaction: defensive fire adds no reaction roll");
+
+        // Shaken defenders stay if defensive fire eliminates the attacker
+        // before its dice.
+        Engine shakenStays = engine("unit RED LI mp 1 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n"
+                + "unit BLUE AR mp 4 vp 1 nationality BLUENAT at G5\n", 3, 1, 9, 0, 0);
+        List<GameEvent> shakenEvents = shakenStays.submit(
+                new Command.CloseCombat(unitAt(shakenStays, "F5", red).id(), h("G5")));
+        check(shakenEvents.stream().noneMatch(ev -> ev instanceof GameEvent.DiceRolled d
+                        && d.kind() == CombatKind.CLOSE),
+                "reaction: dead attacker rolls no close dice");
+        checkEq(2, shakenStays.state().aliveUnitsAt(h("G5")).size(),
+                "reaction: shaken defender stays when the attacker dies first");
+
+        // A countercharge is simultaneous even when the charger kills the
+        // countercharger: both pools were rolled first.
+        Engine simultaneous = engine("unit RED CV mp 3 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE CV mp 1 vp 1 nationality BLUENAT at H5\n",
+                3, 5, 9, 0, 0, 9, 0, 0);
+        simultaneous.submit(new Command.Charge(unitAt(simultaneous, "F5", red).id(),
+                h("H5"), List.of(h("G5"))));
+        check(simultaneous.state().units().stream()
+                        .filter(u -> u.side().equals(blue)).allMatch(u -> u.eliminated()),
+                "counter-charge: charger kills the countercharger");
+        checkEq(2, simultaneous.state().units().stream()
+                        .filter(u -> u.side().equals(red)).findFirst().orElseThrow().mp(),
+                "counter-charge: dead countercharger's dice still land");
+
+        // ---- automatic hit allocation
+        // VP dominates troop quality in a tie.
+        Engine vpTie = engine("terrain H5 WOODS\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE LI mp 3 vp 0.5 nationality BLUENAT at H5\n"
+                + "unit BLUE SK mp 3 vp 2 nationality BLUENAT at H5\n", 3, 5, 9, 0, 0);
+        vpTie.submit(new Command.Fire(unitAt(vpTie, "F5", red).id(), h("H5")));
+        checkEq(2, vpTie.state().aliveUnitsAt(h("H5")).stream()
+                        .filter(u -> u.type() == UnitType.LI).findFirst().orElseThrow().mp(),
+                "bookkeeping: low-VP LI takes the tied hit");
+        checkEq(3, vpTie.state().aliveUnitsAt(h("H5")).stream()
+                        .filter(u -> u.type() == UnitType.SK).findFirst().orElseThrow().mp(),
+                "bookkeeping: high-VP SK is protected");
+        // Exact value tie (SK 100+25+6, DR 90+35+6): lowest unit id.
+        Engine exactTie = engine("terrain H5 WOODS\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at H5\n"
+                + "unit BLUE DR mp 3 vp 0.9 nationality BLUENAT at H5\n",
+                3, 5, 3, 9, 0, 0);
+        exactTie.submit(new Command.Fire(unitAt(exactTie, "F5", red).id(), h("H5")));
+        checkEq(2, exactTie.state().aliveUnitsAt(h("H5")).stream()
+                        .filter(u -> u.type() == UnitType.SK).findFirst().orElseThrow().mp(),
+                "bookkeeping: exact value tie goes to the lowest unit id");
+        // Sequential: after the tied SK drops, the LI is highest and is next.
+        Engine sequential = engine("terrain H5 WOODS\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE LI mp 3 vp 1 nationality BLUENAT at H5\n"
+                + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at H5\n", 3, 5, 9, 9, 0);
+        sequential.submit(new Command.Fire(unitAt(sequential, "F5", red).id(), h("H5")));
+        check(sequential.state().aliveUnitsAt(h("H5")).stream().allMatch(u -> u.mp() == 2),
+                "bookkeeping: hits re-evaluate highest MP one at a time");
+
+        // ---- scored retreat destinations
+        Engine woodsExit = engine("terrain G4 WOODS\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n", 3);
+        checkEq(h("G4"), woodsExit.automaticRetreatDestination(
+                        unitAt(woodsExit, "G5", blue).id(), h("F5")),
+                "bookkeeping: retreat prefers woods to clear");
+        Engine vpExit = engine("terrain G4 WOODS\nvphex H5 1\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n", 3);
+        checkEq(h("H5"), vpExit.automaticRetreatDestination(
+                        unitAt(vpExit, "G5", blue).id(), h("F5")),
+                "bookkeeping: an unheld VP hex beats woods");
+        Engine exposed = engine("terrain H5 WOODS\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit RED GR mp 2 vp 1 nationality REDNAT at I5\n"
+                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n", 3);
+        checkEq(h("G6"), exposed.automaticRetreatDestination(
+                        unitAt(exposed, "G5", blue).id(), h("F5")),
+                "bookkeeping: enemy adjacency outweighs woods");
+        Engine cohesion = engine(
+                "leader BLUE Sub rating 1 subordinateRating 1 role SUBORDINATE nationality BLUENAT charismatic false at H5\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n", 3);
+        checkEq(h("H5"), cohesion.automaticRetreatDestination(
+                        unitAt(cohesion, "G5", blue).id(), h("F5")),
+                "bookkeeping: retreat joins a friendly leader");
+
+        // ---- scored lone-leader placement
+        Engine leaderValue = engine(
+                "leader BLUE Sub rating 1 subordinateRating 1 role SUBORDINATE nationality BLUENAT charismatic false at G5\n"
+                + "unit RED DR mp 3 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE EL mp 4 vp 2 nationality BLUENAT at I5\n"
+                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G3\n", 3);
+        leaderValue.submit(new Command.MoveUnit(unitAt(leaderValue, "F5", red).id(),
+                List.of(h("G5"))));
+        checkEq(h("I5"), leaderValue.state().leaders().stream()
+                        .filter(l -> l.name().equals("Sub")).findFirst().orElseThrow().hex(),
+                "bookkeeping: lone leader joins the more valuable unit");
+        Engine leaderForeign = engine(
+                "leader BLUE Sub rating 1 subordinateRating 1 role SUBORDINATE nationality BLUENAT charismatic false at G5\n"
+                + "unit RED DR mp 3 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE EL mp 4 vp 2 nationality FOREIGN at I5\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G3\n", 3);
+        leaderForeign.submit(new Command.MoveUnit(unitAt(leaderForeign, "F5", red).id(),
+                List.of(h("G5"))));
+        checkEq(h("G3"), leaderForeign.state().leaders().stream()
+                        .filter(l -> l.name().equals("Sub")).findFirst().orElseThrow().hex(),
+                "bookkeeping: leader prefers units it can actually benefit");
+
+        // ---- ambush chains and continuations
+        // Two qualified ambushers next to the entered hex both attempt, in
+        // turn, and the mover then continues its path.
+        Engine twoAmbush = engine("terrain G5 WOODS\nterrain G6 WOODS\n"
+                + "unit RED DR mp 3 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE SK mp 3 vp 1 nationality BLUENAT at G5\n"
+                + "unit BLUE HU mp 2 vp 0.5 nationality BLUENAT at G6\n",
+                3, 4, 2, 9, 0, 0);
+        int moverId = unitAt(twoAmbush, "F5", red).id();
+        List<GameEvent> twoEvents = twoAmbush.submit(
+                new Command.MoveUnit(moverId, List.of(h("F6"), h("F7"))));
+        checkEq(2L, twoEvents.stream()
+                        .filter(ev -> ev instanceof GameEvent.AmbushAttempt).count(),
+                "ambush: second qualified ambusher attempts in turn");
+        checkEq(2, twoAmbush.state().unitById(moverId).mp(),
+                "ambush: successful second attempt hits the mover");
+        checkEq(h("F7"), twoAmbush.state().unitById(moverId).hex(),
+                "ambush: mover continues its path afterwards");
+        check(twoAmbush.state().pending() == null, "ambush chain: no decisions");
+
+        // A charge approach can be ambushed and still reaches reactions.
+        Engine chargeAmbush = engine("terrain G6 WOODS\n"
+                + "unit RED CV mp 3 vp 1 nationality REDNAT at E5\n"
+                + "unit BLUE SK mp 2 vp 1 nationality BLUENAT at G6\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at H5\n",
+                3, 4, 3, 0, 0, 0, 0, 0, 0);
+        List<GameEvent> chargeAmbushEvents = chargeAmbush.submit(
+                new Command.Charge(unitAt(chargeAmbush, "E5", red).id(), h("H5"),
+                        List.of(h("F5"), h("G5"))));
+        check(chargeAmbushEvents.stream()
+                        .anyMatch(ev -> ev instanceof GameEvent.AmbushAttempt),
+                "ambush: charge approach is ambushed automatically");
+        check(chargeAmbushEvents.stream()
+                        .anyMatch(ev -> ev instanceof GameEvent.DefenderReaction),
+                "ambush: charge still reaches defender reactions");
+
+        // ---- seize initiative
+        // Exactly 1 current CAP pays for it; storage is unchanged; success
+        // makes the challenger act first next turn, and then the other side
+        // is the one who may challenge. A tie keeps the holder.
+        Engine seize = seizeEngine(3, 2, 2,
+                "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at I5\n",
+                1, 1, 6, 1, 3, 3, 4, 4, 3);
+        check(!seize.canAttemptSeize()
+                        && seize.seizeIneligibilityReason().contains("already holds"),
+                "seize: the holder cannot attempt it");
+        check(seize.legalCommands().stream()
+                        .noneMatch(c -> c instanceof Command.EndTurn e && e.attemptSeize()),
+                "seize: not enumerated for the holder");
+        checkThrows(Exceptions.IllegalCommandException.class,
+                () -> seize.submit(new Command.EndTurn(true)),
+                "seize: illegal attempt rejected");
+        checkEq(red, seize.state().activeSide(),
+                "seize: rejected attempt leaves the turn untouched");
+        seize.submit(new Command.EndTurn());
+        checkEq(1, seize.state().capAvailable(), "seize setup: exactly 1 CAP left");
+        check(seize.canAttemptSeize(), "seize: second side with 1 CAP may attempt");
+        checkProbability(15.0 / 36, seize.seizeSuccessProbability(),
+                "seize: equal commanders succeed 15/36 (tie keeps holder)");
+        check(seize.legalCommands().contains(new Command.EndTurn())
+                        && seize.legalCommands().contains(new Command.EndTurn(true)),
+                "seize: plain and seizing end of turn both enumerated");
+        List<GameEvent> seizeEvents = seize.submit(new Command.EndTurn(true));
+        check(seizeEvents.stream().anyMatch(ev -> ev instanceof GameEvent.CapStored c
+                        && c.side().equals(blue) && c.amount() == 2),
+                "seize: storage is still the full AC rating");
+        check(seizeEvents.stream().anyMatch(
+                        ev -> ev instanceof GameEvent.InitiativeSeizeAttempt a
+                                && a.success() && a.challengerDie() == 6 && a.holderDie() == 1),
+                "seize: attempt logged with both dice");
+        checkEq(2, seize.state().turn(), "seize: next game turn begins");
+        checkEq(blue, seize.state().initiativeHolder(), "seize: holder changes dynamically");
+        checkEq(List.of(blue, red), seize.state().turnOrder(),
+                "seize: new holder acts first");
+        checkEq(blue, seize.state().activeSide(), "seize: challenger opens the next turn");
+        checkEq(4, seize.state().capAvailable(),
+                "seize: stored 2 plus CAP bonus 2, attempt paid from last turn");
+        checkEq(1, seize.state().seizeAttemptsUsed(blue), "seize: attempt counted");
+        check(!seize.canAttemptSeize(), "seize: new holder cannot challenge itself");
+        seize.submit(new Command.EndTurn());
+        check(seize.canAttemptSeize(),
+                "seize: the former holder is now the challenger");
+        List<GameEvent> tieEvents = seize.submit(new Command.EndTurn(true));
+        check(tieEvents.stream().anyMatch(
+                        ev -> ev instanceof GameEvent.InitiativeSeizeAttempt a && !a.success()),
+                "seize: equal totals fail");
+        checkEq(blue, seize.state().initiativeHolder(), "seize: tie keeps the holder");
+        checkEq(blue, seize.state().activeSide(), "seize: holder still acts first after a tie");
+
+        // No current CAP: the storage the AC is about to earn cannot pay.
+        Engine noCap = seizeEngine(3, 2, 2,
+                "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at I5\n", 3, 1);
+        noCap.submit(new Command.EndTurn());
+        noCap.submit(new Command.MoveUnit(unitAt(noCap, "I5", blue).id(), List.of(h("I6"))));
+        checkEq(0, noCap.state().capAvailable(), "seize setup: pool spent");
+        check(!noCap.canAttemptSeize()
+                        && noCap.seizeIneligibilityReason().contains("no CAP"),
+                "seize: stored CAP never pays for an attempt");
+        checkThrows(Exceptions.IllegalCommandException.class,
+                () -> noCap.submit(new Command.EndTurn(true)),
+                "seize: attempt with an empty pool rejected");
+
+        // No next turn, rating 0, exhausted attempts, and no commander.
+        Engine lastTurn = seizeEngine(1, 2, 2,
+                "unit BLUE LI mp 4 vp 1 nationality BLUENAT at I5\n", 3, 3);
+        lastTurn.submit(new Command.EndTurn());
+        check(!lastTurn.canAttemptSeize()
+                        && lastTurn.seizeIneligibilityReason().contains("no next game turn"),
+                "seize: no attempt on the last turn");
+        Engine ratingZero = seizeEngine(3, 2, 0,
+                "unit BLUE LI mp 4 vp 1 nationality BLUENAT at I5\n", 3, 3);
+        ratingZero.submit(new Command.EndTurn());
+        check(!ratingZero.canAttemptSeize()
+                        && ratingZero.seizeIneligibilityReason().contains("exhausted"),
+                "seize: a rating-0 commander has no attempts");
+        Engine exhausted = seizeEngine(3, 2, 1,
+                "unit BLUE LI mp 4 vp 1 nationality BLUENAT at I5\n",
+                3, 3, 1, 6, 3, 3);
+        exhausted.submit(new Command.EndTurn());
+        exhausted.submit(new Command.EndTurn(true)); // 1+1 against 6+2: fails
+        exhausted.submit(new Command.EndTurn());
+        checkEq(1, exhausted.state().seizeAttemptsUsed(blue),
+                "seize: failed attempt still counts");
+        check(!exhausted.canAttemptSeize()
+                        && exhausted.seizeIneligibilityReason().contains("exhausted"),
+                "seize: attempts are limited to the AC rating");
+        String noCommander = seizeScenario(3, 2, 2,
+                "unit BLUE LI mp 4 vp 1 nationality BLUENAT at I5\n")
+                .lines().filter(l -> !l.startsWith("leader BLUE"))
+                .reduce("", (a, b) -> a + b + "\n");
+        Engine leaderless = new Engine(DataLoader.parseScenario("seize.scenario", noCommander),
+                syntheticCharts(), new ScriptedDice(3, 3));
+        leaderless.submit(new Command.EndTurn());
+        check(!leaderless.canAttemptSeize()
+                        && leaderless.seizeIneligibilityReason().contains("no Army Commander"),
+                "seize: no commander, no attempt");
+
+        // A dead holder commander rates 0 in the opposed roll.
+        Engine deadHolder = seizeEngine(3, 2, 2,
+                "unit RED GR mp 1 vp 1 nationality REDNAT at A1\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at B1\n",
+                3, 3, 9, 5, 0, 1);
+        deadHolder.submit(new Command.EndTurn());
+        deadHolder.submit(new Command.Fire(unitAt(deadHolder, "B1", blue).id(), h("A1")));
+        resolveOption(deadHolder, "Stay");
+        check(deadHolder.state().armyCommander(red) == null,
+                "seize setup: holder commander eliminated");
+        checkProbability(26.0 / 36, deadHolder.seizeSuccessProbability(),
+                "seize: dead holder commander rates 0");
+
+        // Replacement resets the attempts: a fresh commander may fish again.
+        Engine replaced = seizeEngine(4, 2, 1,
+                "leader BLUE Sub rating 1 subordinateRating 2 role SUBORDINATE nationality BLUENAT charismatic false at I5\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at L9\n"
+                + "unit BLUE GR mp 1 vp 1 nationality BLUENAT at M9\n",
+                3, 3, 1, 6, 3, 9, 5, 0, 1, 3, 2);
+        replaced.submit(new Command.EndTurn());
+        replaced.submit(new Command.EndTurn(true)); // the rating-1 AC's only attempt, failed
+        replaced.submit(new Command.Fire(unitAt(replaced, "L9", red).id(), h("M9")));
+        resolveOption(replaced, "Stay");
+        replaced.submit(new Command.EndTurn());
+        check(replaced.state().pending() instanceof PendingDecision.AcReplacement,
+                "seize setup: replacement offered on the side's own turn");
+        checkEq(blue, replaced.state().pending().decidingSide(),
+                "seize setup: replacement is the active side's decision");
+        replaced.submit(new Command.ResolveDecision(0)); // D6 2 <= AC rating 2
+        checkEq(0, replaced.state().seizeAttemptsUsed(blue),
+                "seize: replacement resets attempts");
+        check(replaced.canAttemptSeize(),
+                "seize: replacement commander has fresh attempts");
+
+        // ---- pruned trait catalogue
+        checkEq(15, syntheticCharts().ssrDefs().size(),
+                "traits: exactly 15 catalogue entries");
+        for (String removed : List.of("ROUGH_TERRAIN_MASTERY", "TENACIOUS_LINE",
+                "BAYONET_ASSAULT", "SHOCK_DOCTRINE", "FIERCE_SHOCK",
+                "STEADY_INFANTRY", "MOUNTED_FIRE", "NO_SUCH_TRAIT")) {
+            String message = null;
+            try {
+                engine("ssr RED " + removed + "\n"
+                        + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n", 3);
+            } catch (Exceptions.UnknownDataException ex) {
+                message = ex.getMessage();
+            }
+            check(message != null && message.contains(removed),
+                    "traits: removed/unknown trait fails by name: " + removed);
+        }
+        ChartData badEffect = syntheticCharts();
+        DataLoader.parseSsr(badEffect, "ssr.txt", "ssr MYSTERY effect TELEPORT INFANTRY\n");
+        Engine mystery = new Engine(scenario("ssr RED MYSTERY\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n"),
+                badEffect, new ScriptedDice(3));
+        checkThrows(Exceptions.UnknownDataException.class,
+                () -> mystery.previewCombat(unitAt(mystery, "F5", red).id(),
+                        CombatKind.FIRE1, h("G5")),
+                "traits: unknown effect code refuses rather than guessing");
     }
 
     /**
@@ -3237,7 +3836,7 @@ public final class SelfTest {
      * tests when the side panel switched to category buttons + map clicks.)
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static void desktopLabelTests() throws Exception {
+    private static void desktopLabelTests(Path dataDir) throws Exception {
         Class<?> actionKind = Class.forName("com.roundshot.desktop.GameController$ActionKind");
         Class<?> action = Class.forName("com.roundshot.desktop.GameController$Action");
         var actionCtor = action.getDeclaredConstructor(actionKind, Command.class, Hex.class,
@@ -3287,5 +3886,101 @@ public final class SelfTest {
                 "save encoding: EscapeUnit encodes as ESCAPE <id>");
         checkEq(new Command.EscapeUnit(7), decode.invoke(null, "ESCAPE 7"),
                 "save encoding: ESCAPE decodes back to EscapeUnit");
+        checkEq("END_TURN", encode.invoke(null, new Command.EndTurn()),
+                "save encoding: plain end of turn");
+        checkEq("END_TURN seize", encode.invoke(null, new Command.EndTurn(true)),
+                "save encoding: seize attempt rides on the end of turn");
+        checkEq(new Command.EndTurn(true), decode.invoke(null, "END_TURN seize"),
+                "save encoding: seize end of turn decodes back");
+
+        // Full format-2 save round-trip through the real controller: a move,
+        // a plain end of turn and a seize attempt replay to the same state.
+        DataLoader.LoadedData shipped = DataLoader.loadAll(dataDir);
+        ScenarioDef kalisz = shipped.scenarios().get(0);
+        var controllerCtor = controller.getDeclaredConstructor(
+                DataLoader.LoadedData.class, ScenarioDef.class, long.class);
+        controllerCtor.setAccessible(true);
+        var stateMethod = controller.getDeclaredMethod("state");
+        stateMethod.setAccessible(true);
+        var legalMethod = controller.getDeclaredMethod("legalCommands");
+        legalMethod.setAccessible(true);
+        var submitMethod = controller.getDeclaredMethod("submit", Command.class);
+        submitMethod.setAccessible(true);
+        var saveMethod = controller.getDeclaredMethod("save", Path.class);
+        saveMethod.setAccessible(true);
+        var loadMethod = controller.getDeclaredMethod("load", Path.class);
+        loadMethod.setAccessible(true);
+        var historyMethod = controller.getDeclaredMethod("historySize");
+        historyMethod.setAccessible(true);
+        Object original = controllerCtor.newInstance(shipped, kalisz, 20261215L);
+        Command aMove = ((List<Command>) legalMethod.invoke(original)).stream()
+                .filter(c -> c instanceof Command.MoveUnit).findFirst().orElseThrow();
+        for (Command command : List.of(aMove, new Command.EndTurn(),
+                new Command.EndTurn(true))) {
+            Object result = submitMethod.invoke(original, command);
+            var okMethod = result.getClass().getDeclaredMethod("ok");
+            okMethod.setAccessible(true);
+            check(Boolean.TRUE.equals(okMethod.invoke(result)),
+                    "save round-trip: command accepted: " + command);
+        }
+        GameState before = (GameState) stateMethod.invoke(original);
+        Path saveFile = java.nio.file.Files.createTempFile("roundshot-save", ".txt");
+        Path oldFile = java.nio.file.Files.createTempFile("roundshot-old-save", ".txt");
+        try {
+            saveMethod.invoke(original, saveFile);
+            String saveText = java.nio.file.Files.readString(saveFile);
+            check(saveText.lines().anyMatch(l -> l.equals("format 2")),
+                    "save round-trip: format 2 header");
+            check(saveText.contains("command END_TURN seize"),
+                    "save round-trip: seize attempt recorded");
+            Object restored = controllerCtor.newInstance(shipped, kalisz, 1L);
+            loadMethod.invoke(restored, saveFile);
+            GameState after = (GameState) stateMethod.invoke(restored);
+            checkEq(historyMethod.invoke(original), historyMethod.invoke(restored),
+                    "save round-trip: same command history");
+            checkEq(before.turn(), after.turn(), "save round-trip: turn");
+            checkEq(before.activeSide(), after.activeSide(), "save round-trip: active side");
+            checkEq(before.initiativeHolder(), after.initiativeHolder(),
+                    "save round-trip: dynamic initiative holder");
+            checkEq(before.turnOrder(), after.turnOrder(), "save round-trip: turn order");
+            checkEq(before.capAvailable(), after.capAvailable(), "save round-trip: CAP pool");
+            check(kalisz.sides().stream().allMatch(side ->
+                            before.capStored(side) == after.capStored(side)
+                                    && before.seizeAttemptsUsed(side)
+                                            == after.seizeAttemptsUsed(side)
+                                    && before.totalVp(side) == after.totalVp(side)),
+                    "save round-trip: stored CAP, seize attempts and VP");
+            checkEq(before.units().stream()
+                            .map(u -> u.id() + "@" + u.hex() + "/" + u.mp() + "/" + u.actedThisTurn())
+                            .toList(),
+                    after.units().stream()
+                            .map(u -> u.id() + "@" + u.hex() + "/" + u.mp() + "/" + u.actedThisTurn())
+                            .toList(),
+                    "save round-trip: every unit replayed");
+            checkEq(before.eventLog().toString(), after.eventLog().toString(),
+                    "save round-trip: identical event log from the seed");
+
+            // A pre-format-2 save is refused by name, before any replay, and
+            // the game in progress is left alone.
+            java.nio.file.Files.writeString(oldFile,
+                    saveText.replace("format 2\n", ""));
+            String oldMessage = null;
+            try {
+                loadMethod.invoke(restored, oldFile);
+            } catch (java.lang.reflect.InvocationTargetException ex) {
+                oldMessage = String.valueOf(ex.getCause().getMessage());
+                check(ex.getCause() instanceof java.io.IOException,
+                        "old save: refused with a clear IOException");
+            }
+            check(oldMessage != null && oldMessage.contains("predates the no-input turn")
+                            && oldMessage.contains("start a new game"),
+                    "old save: message says why and what to do: " + oldMessage);
+            checkEq(before.eventLog().toString(),
+                    ((GameState) stateMethod.invoke(restored)).eventLog().toString(),
+                    "old save: refused load leaves the current game untouched");
+        } finally {
+            java.nio.file.Files.deleteIfExists(saveFile);
+            java.nio.file.Files.deleteIfExists(oldFile);
+        }
     }
 }

@@ -64,22 +64,17 @@ public final class ChartData {
      *       — dice for attacks on a hex held by this side.</li>
      *   <li>{@code NO_CLEAR_CHARGE_BONUS <scope>} — no +1 clear-terrain charge DRM
      *       against such units.</li>
-     *   <li>{@code NO_FLANK_DIE <scope>} — no extra flank die against such units
-     *       (vacuous until flank attacks exist in the engine).</li>
      *   <li>{@code NO_FIRE <scope>} — such units cannot fire at all.</li>
      *   <li>{@code NO_CLOSE_OR_CHARGE_INTO <terrainList>} — such hexes held by this
      *       side cannot be targeted by Close Combat or Charge.</li>
      *   <li>{@code MOVE_CAP_COST <int> <scope>} — Move costs this many CAP instead.</li>
      *   <li>{@code RETREAT_DESTROYS <scope>} — forced Retreat destroys such a unit.</li>
-     *   <li>{@code WITHDRAW_DRM <int> <scope>} — withdraw morale DRM.</li>
-     *   <li>{@code CAP_COST_AT_MOST <action> <int> <scope>} — action CAP cost cap.</li>
-     *   <li>{@code TENACITY <scope>} — D6=1 survives elimination at MP 1.</li>
-     *   <li>{@code CHART_ROW <scope> <type> <kinds>} — use another type's chart row.</li>
+     *   <li>{@code REACTION_DRM <int> <scope> [VS_HORSEMEN]} — defender
+     *       reaction DRM (negative gives way more easily), optionally only
+     *       against horsemen.</li>
      *   <li>{@code AUTO_RETREAT_FROM_INFANTRY_CLOSE <scope>} — automatic retreat
      *       from Infantry Close Combat.</li>
      *   <li>{@code UNWIELDY_CHARGE <scope>} — morale check to charge, hit on failure.</li>
-     *   <li>{@code HIT_PER_DEFENDER_MORALE_PASS <scope>} — attacker hit per
-     *       defender morale pass in Close Combat/Charge.</li>
      * </ul>
      */
     public record SsrDef(String name, String effectCode, java.util.List<String> params) {

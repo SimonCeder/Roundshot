@@ -24,6 +24,9 @@ import java.util.List;
 public final class Evaluator {
     private Evaluator() {}
 
+    /** Evaluator value of one unspent seize attempt (see InitiativePricing). */
+    public static final double SEIZE_ATTEMPT_EVAL = 0.02;
+
     public static final double WIN = 100.0;
     public static final double BOTH_LOSE = -60.0;
 
@@ -374,9 +377,12 @@ public final class Evaluator {
             // must pay for the lost storage.
             term += 0.055 * ac.rating();
         }
+        // No initiative-holder term: the holder is constant through a
+        // side's own turn, and the end-of-turn seize boundary is priced
+        // exactly once by InitiativePricing.
         int seizeLeft = ac == null ? 0
                 : Math.max(0, ac.rating() - state.seizeAttemptsUsed(side));
-        term += 0.02 * seizeLeft;
+        term += SEIZE_ATTEMPT_EVAL * seizeLeft;
         return term;
     }
 

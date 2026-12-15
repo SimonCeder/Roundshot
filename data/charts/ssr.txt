@@ -2,13 +2,12 @@
 # ssr <NAME> effect <EFFECT> [params...]; multiple lines accumulate.
 # Scope: ALL, class (INFANTRY/LIGHT_FOOTMEN/HORSEMEN/CANNONS), type, or list.
 # Kinds: ALL, FIRE, FIRE1, FIRE2, FIRE3, CLOSE, CHARGE, DEFENSIVE.
-# Effects: DICE_DELTA/DICE_DRM (attacker), TARGET_DICE_DELTA (occupant,
-# optional ATTACKER=<scope> condition), NO_CLEAR_CHARGE_BONUS, NO_FLANK_DIE
-# (currently vacuous: no flank die), NO_FIRE, NO_CLOSE_OR_CHARGE_INTO,
-# MOVE_CAP_COST, RETREAT_DESTROYS, WITHDRAW_DRM <int> <scope>,
-# CAP_COST_AT_MOST <action> <int> <scope>, TENACITY <scope>,
-# CHART_ROW <scope> <type> <kinds>, AUTO_RETREAT_FROM_INFANTRY_CLOSE <scope>,
-# UNWIELDY_CHARGE <scope>, HIT_PER_DEFENDER_MORALE_PASS <scope>.
+# Effects: DICE_DELTA/DICE_DRM (attacker), TARGET_DICE_DELTA (occupant),
+# NO_CLEAR_CHARGE_BONUS, NO_FIRE, NO_CLOSE_OR_CHARGE_INTO, MOVE_CAP_COST,
+# RETREAT_DESTROYS, REACTION_DRM <int> <scope> [VS_HORSEMEN] (defender
+# reaction DRM), AUTO_RETREAT_FROM_INFANTRY_CLOSE <scope>,
+# UNWIELDY_CHARGE <scope>. Dice effects may carry MP_AT_LEAST_<n>,
+# FROM_TERRAIN=/TARGET_TERRAIN=<list> or ATTACKER=<scope> conditions.
 # Traits are scenario rules: a scenario assigns them by side, optionally
 # narrowed with types=/nationality=/terrains=. The engine knows no countries.
 # Assignments may narrow scope with types=/nationality=/terrains=.
@@ -19,9 +18,10 @@ ssr BAYONET_DOCTRINE effect DICE_DELTA 1 INFANTRY CLOSE
 # Occupied TOWN/FORT: attacks -2 dice; no CLOSE/CHARGE into hex.
 ssr FORTIFIED_CITY effect TARGET_DICE_DELTA -2 ALL ALL TARGET_TERRAIN=TOWN,FORT
 ssr FORTIFIED_CITY effect NO_CLOSE_OR_CHARGE_INTO TOWN,FORT
-# INFANTRY: -1 DRM FIRE1/FIRE2/DEFENSIVE; no flank die; no clear-charge bonus against it.
+# INFANTRY: -1 DRM FIRE1/FIRE2/DEFENSIVE; no clear-charge bonus
+# against it; +2 reaction DRM against horsemen (pikes stand against cavalry).
 ssr INFANTRY_WITH_PIKES effect DICE_DRM -1 INFANTRY FIRE1,FIRE2,DEFENSIVE
-ssr INFANTRY_WITH_PIKES effect NO_FLANK_DIE INFANTRY
+ssr INFANTRY_WITH_PIKES effect REACTION_DRM 2 INFANTRY VS_HORSEMEN
 ssr INFANTRY_WITH_PIKES effect NO_CLEAR_CHARGE_BONUS INFANTRY
 # AR: -1 die FIRE/DEFENSIVE.
 ssr INFERIOR_ARTILLERY effect DICE_DELTA -1 AR FIRE,DEFENSIVE
@@ -34,8 +34,6 @@ ssr MATCHLOCK_INFANTRY effect DICE_DELTA -1 INFANTRY FIRE1,FIRE2,CLOSE,DEFENSIVE
 # AR: Move costs 2 CAP; forced retreat destroys it (Defensive Fire still rolls).
 ssr RIGID_ARTILLERY effect MOVE_CAP_COST 2 AR
 ssr RIGID_ARTILLERY effect RETREAT_DESTROYS AR
-# Firing from WOODS/SWAMP/TOWN: +1 die FIRE/DEFENSIVE.
-ssr ROUGH_TERRAIN_MASTERY effect DICE_DELTA 1 ALL FIRE,DEFENSIVE FROM_TERRAIN=WOODS,SWAMP,TOWN
 # CV: cannot fire; +1 die CLOSE/CHARGE.
 ssr SUPERIOR_CHARGING_CAVALRY effect NO_FIRE CV
 ssr SUPERIOR_CHARGING_CAVALRY effect DICE_DELTA 1 CV CLOSE,CHARGE
@@ -45,27 +43,11 @@ ssr SUPERIOR_HORSEMEN effect DICE_DELTA 1 HORSEMEN ALL
 ssr VOLLEY_FIRE effect DICE_DELTA 1 INFANTRY FIRE1,DEFENSIVE MP_AT_LEAST_3
 
 # --- Doctrine / troop-quality traits (assigned per scenario) ---
-# INFANTRY: +1 die CLOSE; Close Combat costs at most 2 CAP.
-ssr BAYONET_ASSAULT effect DICE_DELTA 1 INFANTRY CLOSE
-ssr BAYONET_ASSAULT effect CAP_COST_AT_MOST CLOSE 2 INFANTRY
-# All units: +1 die CLOSE/CHARGE; Close Combat costs at most 2 CAP.
-ssr SHOCK_DOCTRINE effect DICE_DELTA 1 ALL CLOSE,CHARGE
-ssr SHOCK_DOCTRINE effect CAP_COST_AT_MOST CLOSE 2 ALL
-# All units: +1 die CLOSE/CHARGE, but the attacker takes 1 automatic hit
-# for each defender morale check passed in that Close Combat/Charge.
-ssr FIERCE_SHOCK effect DICE_DELTA 1 ALL CLOSE,CHARGE
-ssr FIERCE_SHOCK effect HIT_PER_DEFENDER_MORALE_PASS ALL
-# HORSEMEN: withdraw morale DRM -1 / -2.
-ssr ELUSIVE_HORSEMEN effect WITHDRAW_DRM -1 HORSEMEN
-ssr VERY_ELUSIVE_HORSEMEN effect WITHDRAW_DRM -2 HORSEMEN
-# HU: withdraw DRM -2; automatically retreats from Infantry Close Combat.
-ssr ELUSIVE_LIGHT_HORSE effect WITHDRAW_DRM -2 HU
+# HORSEMEN: reaction DRM -1 / -2 (gives way rather than stands).
+ssr ELUSIVE_HORSEMEN effect REACTION_DRM -1 HORSEMEN
+ssr VERY_ELUSIVE_HORSEMEN effect REACTION_DRM -2 HORSEMEN
+# HU: reaction DRM -2; automatically retreats from Infantry Close Combat.
+ssr ELUSIVE_LIGHT_HORSE effect REACTION_DRM -2 HU
 ssr ELUSIVE_LIGHT_HORSE effect AUTO_RETREAT_FROM_INFANTRY_CLOSE HU
-# LI that would be eliminated rolls D6; on 1 it remains at MP 1.
-ssr TENACIOUS_LINE effect TENACITY LI
-# HORSEMEN charging INFANTRY roll 1 fewer die.
-ssr STEADY_INFANTRY effect TARGET_DICE_DELTA -1 INFANTRY CHARGE ATTACKER=HORSEMEN
-# DR uses the LI chart row for FIRE1/FIRE2/DEFENSIVE.
-ssr MOUNTED_FIRE effect CHART_ROW DR LI FIRE1,FIRE2,DEFENSIVE
 # CV morale-checks when charging; failure inflicts 1 hit.
 ssr UNWIELDY_CAVALRY effect UNWIELDY_CHARGE CV

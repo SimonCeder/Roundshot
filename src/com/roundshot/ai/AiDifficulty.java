@@ -3,9 +3,10 @@ package com.roundshot.ai;
 /**
  * The two AI difficulties (owner decision 2026-12-12, docs/AI_PLAN.md §13):
  * {@link #NORMAL} is the best simple AI (full plan layer + greedy
- * exact-expectation tactician + reactions, fast); {@link #HARD} is the best
- * AI we can make with all tools (beam expectimax over the own CAP sequence,
- * opponent-reply sampling, up to 3 s per activation). No Easy, no blunders,
+ * tactician with exact reaction and seize pricing, fast); {@link #HARD} is
+ * the search tier (wider Monte Carlo finalists, winner's-curse re-ranking
+ * and an end-of-turn continuation value, up to 3 s per activation). No
+ * Easy, no blunders,
  * no cheating: difficulty is decision quality only.
  */
 public enum AiDifficulty {

@@ -279,8 +279,17 @@ public final class AiBench {
                         + scenario.name() + " seed " + seed);
             }
             GameState state = engine.state();
-            Side decider = state.pending() != null
-                    ? state.pending().decidingSide() : state.activeSide();
+            // No-input turn: a pending decision can only ever be the
+            // active side's own, in the bench exactly as in the game.
+            if (state.pending() != null
+                    && !state.pending().decidingSide().equals(state.activeSide())) {
+                throw new IllegalStateException("Opponent decision pending: "
+                        + scenario.name() + " seed " + seed + " turn " + state.turn()
+                        + " pending " + state.pending().description()
+                        + " for " + state.pending().decidingSide()
+                        + " during " + state.activeSide() + "'s turn");
+            }
+            Side decider = state.activeSide();
             List<Command> legal = engine.legalCommands();
             if (legal.isEmpty()) {
                 throw new IllegalStateException("Deadlock: " + scenario.name()

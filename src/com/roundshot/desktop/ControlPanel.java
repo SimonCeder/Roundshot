@@ -10,9 +10,11 @@ import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -29,8 +31,10 @@ import java.util.List;
  *
  * <ol>
  *   <li>Header — scenario/turn/phase, a prominent scoreboard (each
- *       side's VP against its victory threshold and CAP, the active
- *       side highlighted with CAP pips; full status as tooltip), and
+ *       side's VP against its victory threshold, the initiative holder
+ *       marked with a purple star, and CAP; the active side is a
+ *       separate signal, highlighted with a "to act" marker and CAP
+ *       pips; full status as tooltip), and
  *       New/Scenario/Tables/Save/Load buttons. Scenario info and
  *       tables live in their own non-modal dialogs, not in this panel.</li>
  *   <li>Prompt — what the game is waiting for (plus any rejection).</li>
@@ -43,8 +47,11 @@ import java.util.List;
  *       still chosen by clicking the map, never from a button list.</li>
  *   <li>Confirm / Cycle / Cancel — always visible in the same place,
  *       enabled only when meaningful.</li>
- *   <li>End Turn / Undo and Seize / Decline — likewise always visible
- *       in the same place, enabled only when offered/legal.</li>
+ *   <li>End Turn / Undo — likewise always visible in the same place.
+ *       Whenever a human side meets every seize criterion the End Turn
+ *       button itself is marked "Seize Initiative Possible" (live, as
+ *       CAP is spent) and clicking it offers the attempt or a plain
+ *       end of turn; there is no separate seize phase.</li>
  *   <li>AI strip — plan one-liner(s) and spectator pause/step/speed;
  *       reserved even in hotseat (disabled, labelled as hotseat) so
  *       starting a game against the AI does not shift the layout.</li>
@@ -66,18 +73,18 @@ final class ControlPanel extends JPanel {
     /** Which context the panel is presenting (for tests/diagnostics). */
     enum ContextState {
         NOTHING, UNIT, LEADER, BAGGAGE, HEX, CATEGORY, ARMED,
-        PENDING, SEIZE, AI_TURN, GAME_OVER
+        PENDING, AI_TURN, GAME_OVER
     }
 
     static final int PANEL_WIDTH = 408;
-    private static final int HEADER_HEIGHT = 140;
+    private static final int HEADER_HEIGHT = 156;
     private static final int PROMPT_HEIGHT = 72;
     /** Order zone at normal button size (4 rows); shrinks when tight. */
     private static final int ORDER_HEIGHT = 178;
     private static final int ORDER_BUTTON_NORMAL = 32;
     private static final int ORDER_BUTTON_MIN = 20;
     private static final int CONFIRM_HEIGHT = 36;
-    private static final int END_HEIGHT = 64;
+    private static final int END_HEIGHT = 38;
     private static final int AI_HEIGHT = 92;
     /** Height of all fixed zones together (context area excluded). */
     static final int FIXED_HEIGHT = HEADER_HEIGHT + PROMPT_HEIGHT + ORDER_HEIGHT
@@ -100,12 +107,12 @@ final class ControlPanel extends JPanel {
      * tooltip, as before.
      */
     private static final int COMPACT_BELOW = 900;
-    private static final int HEADER_HEIGHT_COMPACT = 128;
-    private static final int SCOREBOARD_HEIGHT = 72;
-    private static final int SCOREBOARD_HEIGHT_COMPACT = 60;
+    private static final int HEADER_HEIGHT_COMPACT = 142;
+    private static final int SCOREBOARD_HEIGHT = 88;
+    private static final int SCOREBOARD_HEIGHT_COMPACT = 74;
     private static final int PROMPT_HEIGHT_COMPACT = 68;
     private static final int CONFIRM_HEIGHT_COMPACT = 34;
-    private static final int END_HEIGHT_COMPACT = 60;
+    private static final int END_HEIGHT_COMPACT = 36;
     private static final int AI_HEIGHT_COMPACT = 66;
     /** Context-zone height the order buttons shrink to protect. */
     private static final int CONTEXT_TARGET_COMPACT = 218;
@@ -134,8 +141,8 @@ final class ControlPanel extends JPanel {
     private final JButton cancelButton = new JButton("Cancel");
     private final JButton endTurnButton = new JButton("End Turn");
     private final JButton undoButton = new JButton("Undo");
-    private final JButton seizeAttemptButton = new JButton("Seize (1 stored CAP)");
-    private final JButton seizeDeclineButton = new JButton("Decline seize");
+    private Color endTurnDefaultBackground;
+    private Color endTurnDefaultForeground;
     private final JLabel aiPlanLabel = new JLabel();
     private final JButton aiPauseButton = new JButton("Pause AI");
     private final JButton aiStepButton = new JButton("Step AI");
@@ -311,23 +318,70 @@ final class ControlPanel extends JPanel {
     }
 
     private JPanel buildEndZone() {
-        JPanel zone = new JPanel(new GridLayout(2, 2, 4, 4));
+        // One row: a wide End Turn button (wide enough for the exact
+        // "Seize Initiative Possible" marking at normal size) and Undo.
+        JPanel zone = new JPanel(new BorderLayout(4, 0));
         endTurnButton.setFont(new Font("SansSerif", Font.BOLD, 13));
         endTurnButton.setToolTipText("End the active side's turn (T)");
-        endTurnButton.addActionListener(e -> controller.endTurn());
+        endTurnButton.addActionListener(e -> requestEndTurn(this, controller));
+        endTurnDefaultBackground = endTurnButton.getBackground();
+        endTurnDefaultForeground = endTurnButton.getForeground();
         undoButton.setToolTipText("Take back the last command, dice included (Ctrl+Z)");
         undoButton.addActionListener(e -> controller.undo());
-        seizeAttemptButton.setToolTipText(
-                "Pay 1 stored CAP and roll die + Army Commander rating against the first side (Y)");
-        seizeAttemptButton.addActionListener(e -> controller.attemptSeize());
-        seizeDeclineButton.setToolTipText("Keep the normal turn order (N)");
-        seizeDeclineButton.addActionListener(e -> controller.declineSeize());
-        zone.add(endTurnButton);
-        zone.add(undoButton);
-        zone.add(seizeAttemptButton);
-        zone.add(seizeDeclineButton);
+        undoButton.setPreferredSize(new Dimension(112, END_HEIGHT));
+        zone.add(endTurnButton, BorderLayout.CENTER);
+        zone.add(undoButton, BorderLayout.EAST);
         return zone;
     }
+
+    /**
+     * The one end-turn entry point, for the button and the T shortcut.
+     * With no seize available it simply ends the turn. When the button
+     * is marked "Seize Initiative Possible" it asks an unambiguous
+     * three-way question -- attempt and end, end without attempting, or
+     * keep playing -- with the exact cost, dice, success chance and
+     * attempts left, so a click can never spend CAP by surprise.
+     */
+    static void requestEndTurn(Component parent, GameController controller) {
+        GameController.SeizeInfo info = controller.seizePossibleForHuman()
+                ? controller.seizeInfo() : null;
+        if (info == null) {
+            controller.endTurn();
+            return;
+        }
+        String holderCommander = info.holderCommander() == null
+                ? "no Army Commander" : info.holderCommander();
+        int winningPairs = (int) Math.round(info.successProbability() * 36);
+        String message = InfoText.sideName(info.holder()) + " holds the initiative and acted"
+                + " first this game turn.\n"
+                + InfoText.sideName(info.challenger()) + " can try to seize it for the next"
+                + " game turn.\n\n"
+                + "Cost: 1 of the " + info.capAvailable() + " CAP remaining this turn,"
+                + " spent before any CAP storage (stored CAP never pays).\n"
+                + "Roll: D6 + " + info.challengerRating() + " (" + info.challengerCommander()
+                + ") must exceed D6 + " + info.holderRating() + " (" + holderCommander
+                + "); a tie keeps the holder.\n"
+                + "Success chance: " + EventText.percent(info.successProbability())
+                + " (" + winningPairs + " of 36 die pairs).\n"
+                + "Attempts: " + info.attemptsUsed() + " of " + info.attemptsLimit()
+                + " used by this Army Commander, " + info.attemptsLeft() + " left"
+                + " including this one.\n\n"
+                + "Success: " + InfoText.sideName(info.challenger())
+                + " acts first next game turn. Failure: the order is unchanged.\n"
+                + "Either ending choice ends the turn now; Cancel keeps playing.";
+        Object[] options = {"Attempt seize, then end turn",
+                "End turn without seizing", "Cancel"};
+        int choice = JOptionPane.showOptionDialog(parent, message,
+                "Seize Initiative Possible", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.QUESTION_MESSAGE, null, options, options[2]);
+        if (choice == 0) controller.endTurn(true);
+        else if (choice == 1) controller.endTurn(false);
+        // Cancel / dialog closed: nothing spent, turn continues.
+    }
+
+    /** Test/diagnostic hooks for the exact seize marking. */
+    String endTurnButtonText() { return endTurnButton.getText(); }
+    boolean endTurnButtonEnabled() { return endTurnButton.isEnabled(); }
 
     private JPanel buildAiStrip() {
         JPanel strip = new JPanel(new BorderLayout(4, 1));
@@ -378,7 +432,6 @@ final class ControlPanel extends JPanel {
         if (controller.isAiDeciding()) return ContextState.AI_TURN;
         if (state.pending() != null) return ContextState.PENDING;
         if (controller.armed() != null) return ContextState.ARMED;
-        if (controller.seizeOffered()) return ContextState.SEIZE;
         if (controller.selectedCategory() != null) return ContextState.CATEGORY;
         if (controller.selectedUnit() != null) return ContextState.UNIT;
         if (controller.selectedLeader() != null) return ContextState.LEADER;
@@ -405,7 +458,6 @@ final class ControlPanel extends JPanel {
         String phase = state.phase() == GameState.Phase.GAME_OVER ? "game over"
                 : state.pending() != null
                         ? "decision: " + InfoText.sideName(state.pending().decidingSide())
-                        : controller.seizeOffered() ? "seize initiative"
                         : InfoText.sideName(state.activeSide()) + " to act";
         headerLine1.setText("<html><div style='width:300px'>"
                 + InfoText.escapeHtml(ScenarioCatalog.displayName(state.scenario())
@@ -444,11 +496,19 @@ final class ControlPanel extends JPanel {
             if (handicaps[i] != 0) {
                 capLine += " · handicap " + InfoText.signed(handicaps[i]);
             }
+            // Initiative is its own line between VP and CAP, in purple
+            // with a star: deliberately not the yellow "to act"
+            // highlight, because the holder is often not the side acting.
+            boolean holder = side.equals(state.initiativeHolder());
+            String initiativeLine = holder
+                    ? "<font color='#5E2A84'><b>\u2605 Initiative</b></font>"
+                    : "&nbsp;";
             scoreLabels[i].setText("<html><center>"
                     + "<font color='" + hexColour(colour) + "'><b>"
                     + InfoText.escapeHtml(InfoText.sideName(side)) + "</b></font>"
-                    + (active ? " <b>◀ to act</b>" : "")
+                    + (active ? " <b>\u25c0 to act</b>" : "")
                     + "<br><font size='+2'><b>" + vp + "</b></font>"
+                    + "<br>" + initiativeLine
                     + "<br>" + capLine
                     + "</center></html>");
             scoreLabels[i].setToolTipText(tooltip);
@@ -627,13 +687,12 @@ final class ControlPanel extends JPanel {
             case GAME_OVER -> "Game over — New Game for the scenario list, or Undo to play on.";
             case AI_TURN -> InfoText.sideName(controller.decidingSide())
                     + " is AI-controlled; inspect hexes while it thinks.";
-            case SEIZE -> "Seize initiative or decline with the fixed buttons below.";
             case NOTHING, HEX -> "Select an active unit, leader or baggage train to see its orders.";
             default -> "No legal actions for the selected piece right now.";
         };
     }
 
-    /** Confirm/Cancel and End/seize/undo: same place always, enable/disable only. */
+    /** Confirm/Cancel and End/undo: same place always, enable/disable only. */
     private void refreshFixedButtons(GameState state) {
         GameController.Action armed = controller.armed();
         boolean ai = controller.isAiDeciding() || controller.animationPlaying();
@@ -651,22 +710,42 @@ final class ControlPanel extends JPanel {
                 || controller.skirmishStepHex() != null));
 
         boolean canEnd = controller.canEndTurn() && !ai;
+        // Marked whenever the human side meets the criteria, even while
+        // an animation briefly disables the button; refresh() runs after
+        // every submission, so spending or undoing CAP updates it live.
+        boolean seizePossible = controller.seizePossibleForHuman();
         endTurnButton.setEnabled(canEnd);
-        endTurnButton.setText(canEnd
-                ? "End turn" + (state.capAvailable() > 0
-                        ? " · " + state.capAvailable() + " CAP left" : "")
-                : "End Turn");
-        endTurnButton.setToolTipText(canEnd
-                ? "End " + InfoText.sideName(state.activeSide()) + "'s turn"
-                        + (state.capAvailable() > 0
-                                ? " with " + state.capAvailable() + " CAP unspent (lost,"
-                                        + " except CAP an inactive Army Commander stores)" : "")
-                : "End the active side's turn");
+        if (seizePossible) {
+            endTurnButton.setText("Seize Initiative Possible");
+            endTurnButton.setBackground(new Color(0xE4D5F2));
+            endTurnButton.setForeground(new Color(0x3D1459));
+            endTurnButton.setOpaque(true);
+            GameController.SeizeInfo info = controller.seizeInfo();
+            endTurnButton.setToolTipText(info == null
+                    ? "Seize Initiative Possible"
+                    : "Seize Initiative Possible: click to attempt the seize"
+                            + " (1 of " + info.capAvailable() + " remaining CAP, "
+                            + EventText.percent(info.successProbability()) + " success, "
+                            + info.attemptsLeft() + " attempt(s) left), end the turn"
+                            + " without seizing, or keep playing (T)");
+        } else {
+            endTurnButton.setBackground(endTurnDefaultBackground);
+            endTurnButton.setForeground(endTurnDefaultForeground);
+            endTurnButton.setText(canEnd
+                    ? "End turn" + (state.capAvailable() > 0
+                            ? " \u00b7 " + state.capAvailable() + " CAP left" : "")
+                    : "End Turn");
+            endTurnButton.setToolTipText(canEnd
+                    ? "End " + InfoText.sideName(state.activeSide()) + "'s turn"
+                            + (state.capAvailable() > 0
+                                    ? " with " + state.capAvailable() + " CAP unspent (lost,"
+                                            + " except CAP an inactive Army Commander stores)" : "")
+                            + (controller.seizeIneligibilityReason() == null ? ""
+                                    : ". No seize: " + controller.seizeIneligibilityReason() + ".")
+                    : "End the active side's turn");
+        }
         undoButton.setEnabled(controller.canUndo() && !controller.animationPlaying());
         undoButton.setText("Undo (" + controller.historySize() + ")");
-        boolean seize = controller.seizeOffered() && !ai;
-        seizeAttemptButton.setEnabled(seize);
-        seizeDeclineButton.setEnabled(seize);
     }
 
     private void refreshAiStrip(GameState state) {
@@ -702,6 +781,7 @@ final class ControlPanel extends JPanel {
         sb.append("Game turn ").append(state.turn()).append(" / ").append(state.scenario().turns())
                 .append("\nActive side: ").append(state.activeSide())
                 .append(" — CAP available: ").append(state.capAvailable())
+                .append("\nInitiative holder: ").append(state.initiativeHolder())
                 .append("\nTurn order this game turn: ").append(state.turnOrder())
                 .append(" (").append(state.turnOrderIndex() == 0 ? "first" : "second").append(" to act)");
         int[] handicaps = controller.capHandicaps();
@@ -731,6 +811,8 @@ final class ControlPanel extends JPanel {
             sb.append("\n  Army Commander: ")
                     .append(ac == null ? "none (replacement may be attempted)"
                             : ac.name() + " rating " + ac.rating() + " at " + ac.hex())
+                    .append(ac == null ? "" : ", seize attempts "
+                            + state.seizeAttemptsUsed(side) + "/" + ac.rating() + " used")
                     .append(", units alive ").append(unitsAlive)
                     .append(", control ").append(controller.controlFor(side).label());
         }

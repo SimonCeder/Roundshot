@@ -857,9 +857,8 @@ public final class DataLoader {
                     if (!ok) errors.add(prefix + "unknown condition '" + cond + "'");
                 }
             }
-            case "NO_CLEAR_CHARGE_BONUS", "NO_FLANK_DIE", "NO_FIRE", "RETREAT_DESTROYS",
-                 "TENACITY", "AUTO_RETREAT_FROM_INFANTRY_CLOSE", "UNWIELDY_CHARGE",
-                 "HIT_PER_DEFENDER_MORALE_PASS" -> {
+            case "NO_CLEAR_CHARGE_BONUS", "NO_FIRE", "RETREAT_DESTROYS",
+                 "AUTO_RETREAT_FROM_INFANTRY_CLOSE", "UNWIELDY_CHARGE" -> {
                 if (p.size() != 1 || !isScope.test(p.get(0))) {
                     errors.add(prefix + "expected <scope>, got " + p);
                 }
@@ -869,21 +868,15 @@ public final class DataLoader {
                     errors.add(prefix + "expected <terrainList>, got " + p);
                 }
             }
-            case "MOVE_CAP_COST", "WITHDRAW_DRM" -> {
+            case "MOVE_CAP_COST" -> {
                 if (p.size() != 2 || !isInt.test(p.get(0)) || !isScope.test(p.get(1))) {
                     errors.add(prefix + "expected <int> <scope>, got " + p);
                 }
             }
-            case "CAP_COST_AT_MOST" -> {
-                if (p.size() != 3 || !isInt.test(p.get(1)) || !isScope.test(p.get(2))) {
-                    errors.add(prefix + "expected <action> <int> <scope>, got " + p);
-                }
-            }
-            case "CHART_ROW" -> {
-                boolean typeOk = p.size() == 3 && java.util.Arrays.stream(UnitType.values())
-                        .anyMatch(t -> t.code().equals(p.get(1)));
-                if (p.size() != 3 || !isScope.test(p.get(0)) || !typeOk || !isKinds.test(p.get(2))) {
-                    errors.add(prefix + "expected <scope> <type> <kinds>, got " + p);
+            case "REACTION_DRM" -> {
+                if (p.size() < 2 || p.size() > 3 || !isInt.test(p.get(0)) || !isScope.test(p.get(1))
+                        || (p.size() == 3 && !p.get(2).equals("VS_HORSEMEN"))) {
+                    errors.add(prefix + "expected <int> <scope> [VS_HORSEMEN], got " + p);
                 }
             }
             default -> errors.add(prefix + "unknown effect code");

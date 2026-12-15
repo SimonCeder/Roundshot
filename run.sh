@@ -23,11 +23,11 @@ fi
 
 # Layer check: fail the build if core imports ai/desktop/AWT/Swing, or
 # ai imports desktop/AWT/Swing.
-if grep -rnE '^import (com\.hm\.(ai|desktop)|java\.awt|javax\.swing)' src/com/roundshot/core/ ; then
+if grep -rnE '^import (com\.roundshot\.(ai|desktop)|java\.awt|javax\.swing)' src/com/roundshot/core/ ; then
   echo "LAYER VIOLATION: com.roundshot.core must not import com.roundshot.ai, com.roundshot.desktop, java.awt or javax.swing" >&2
   exit 1
 fi
-if [ -d src/com/roundshot/ai ] && grep -rnE '^import (com\.hm\.desktop|java\.awt|javax\.swing)' src/com/roundshot/ai/ ; then
+if [ -d src/com/roundshot/ai ] && grep -rnE '^import (com\.roundshot\.desktop|java\.awt|javax\.swing)' src/com/roundshot/ai/ ; then
   echo "LAYER VIOLATION: com.roundshot.ai must not import com.roundshot.desktop, java.awt or javax.swing" >&2
   exit 1
 fi

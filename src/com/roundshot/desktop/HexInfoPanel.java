@@ -148,7 +148,7 @@ final class HexInfoPanel extends JPanel {
             String badge = state.phase() == GameState.Phase.GAME_OVER ? ""
                     : controller.isAiDeciding() ? "  ·  AI thinking"
                     : state.pending() != null ? "  ·  decision pending"
-                    : controller.seizeOffered() ? "  ·  seize initiative offered" : "";
+                    : controller.seizePossibleForHuman() ? "  ·  Seize Initiative Possible" : "";
 
             if (state.phase() == GameState.Phase.GAME_OVER) {
                 buildGameOver(state);

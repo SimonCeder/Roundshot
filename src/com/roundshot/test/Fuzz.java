@@ -364,8 +364,8 @@ public final class Fuzz {
             case 6 -> new Command.Rally(leader.id(), unit.id());
             case 7 -> new Command.UseCapReduction(unit.id());
             case 8 -> new Command.ResolveDecision(agent.nextInt(8) - 2);
-            case 9 -> new Command.AttemptSeizeInitiative();
-            case 10 -> new Command.DeclineSeizeInitiative();
+            case 9 -> new Command.EndTurn(true);
+            case 10 -> new Command.EndTurn(false);
             case 11 -> trains.isEmpty()
                     ? new Command.MoveBaggage(1 + agent.nextInt(3), randomPath(target, agent))
                     : new Command.MoveBaggage(
@@ -410,6 +410,10 @@ public final class Fuzz {
             if (pending.options().isEmpty()) problems.add("pending decision with no options");
             if (!scenario.sides().contains(pending.decidingSide())) {
                 problems.add("pending deciding side not in scenario: " + pending.decidingSide());
+            }
+            if (!pending.decidingSide().equals(state.activeSide())) {
+                problems.add("pending decision for non-active side " + pending.decidingSide()
+                        + ", active " + state.activeSide() + ": " + pending);
             }
         }
         for (Side side : scenario.sides()) {

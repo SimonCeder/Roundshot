@@ -32,8 +32,12 @@ import java.util.TreeMap;
  * of activation steps) selects a random active unit/leader/baggage train, enumerates its
  * UI actions, picks a random one's category in the panel, clicks the
  * destination/target hex(es) on the map (two clicks for skirmish, in the
- * order the category names), reads the preview text and confirms. Pending
- * decisions and seize offers are answered randomly through the controller.
+ * order the category names), reads the preview text and confirms. The
+ * active side's pending decisions are answered randomly, and an eligible
+ * second side sometimes ends its turn with (or without) a seize attempt
+ * through the same controller call the marked End Turn button uses.
+ * A pending decision for anyone but the active side is a failure: a turn
+ * must need no opponent input.
  * A few undos and one save/load replay round-trip per game are mixed in,
  * and the board is rendered to an image periodically (checked non-blank).
  * Invariants are checked after every controller submission; a rejected
@@ -192,11 +196,17 @@ final class UiFuzz {
             }
 
             GameState state = controller.state();
-            if (controller.seizeOffered()) {
-                GameController.SubmitResult r = agent.nextBoolean()
-                        ? controller.attemptSeize() : controller.declineSeize();
-                stepKinds.merge("seizeChoice", 1, Integer::sum);
-                requireOk(r, "seize choice");
+            if (state.pending() != null
+                    && !state.pending().decidingSide().equals(state.activeSide())) {
+                throw new Failure("pending decision for the non-active side: "
+                        + state.pending() + ", active " + state.activeSide());
+            }
+            if (controller.seizePossibleForHuman() && agent.nextInt(8) == 0) {
+                boolean attempt = agent.nextBoolean();
+                GameController.SubmitResult r = controller.endTurn(attempt);
+                stepKinds.merge(attempt ? "endTurnSeize" : "endTurnPlainEligible",
+                        1, Integer::sum);
+                requireOk(r, "end turn, seize attempt=" + attempt);
             } else if (state.pending() != null) {
                 PendingDecision pending = state.pending();
                 int option = agent.nextInt(pending.options().size());

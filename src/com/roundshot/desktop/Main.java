@@ -110,7 +110,7 @@ public final class Main {
         if (GraphicsEnvironment.isHeadless()) {
             System.out.println("Roundshot: no display available (headless). "
                     + "Use ./run.sh selftest, ./run.sh validate, or "
-                    + "java -cp out com.roundshot.desktop.Main data --render-test /tmp/hm-board.png");
+                    + "java -cp out com.roundshot.desktop.Main data --render-test /tmp/roundshot-board.png");
             return;
         }
 
@@ -161,8 +161,9 @@ public final class Main {
      * currently available, never while typing in a text field or
      * using a combo box, and never while a dialog is the active
      * window (the bindings live on the main frame only). Enter
-     * confirms, Esc cancels, T ends the turn, Ctrl+Z undoes, V cycles
-     * the armed path, Y/N answer a seize offer, 1-9 pick a
+     * confirms, Esc cancels, T ends the turn (offering the seize
+     * choice when one is possible), Ctrl+Z undoes, V cycles
+     * the armed path, 1-9 pick a
      * pending-decision option, Space skips the current animation step.
      */
     private static void installKeyboardShortcuts(JFrame frame,
@@ -194,11 +195,11 @@ public final class Main {
         bind.accept("ESCAPE", controller::cancelArmed);
         bind.accept("V", controller::cycleArmedPath);
         bind.accept("T", () -> {
-            if (!controller.animationPlaying()) controller.endTurn();
+            if (!controller.animationPlaying()) {
+                ControlPanel.requestEndTurn(frame, controller);
+            }
         });
         bind.accept("ctrl Z", controller::undo);
-        bind.accept("Y", controller::attemptSeize);
-        bind.accept("N", controller::declineSeize);
         bind.accept("SPACE", controller::skipAnimationStep);
         for (int i = 1; i <= 9; i++) {
             int index = i - 1;
@@ -562,11 +563,16 @@ public final class Main {
             + "   chooses another route; Cancel/Esc/right-click backs out one step.\n"
             + "   Drag the map to pan and scroll the wheel to zoom in/out; the board\n"
             + "   fits the window on first show, and the map has no scrollbars.\n"
-            + "4. Yellow numbered hexes/buttons are pending decisions for the side\n"
-            + "   named in the prompt (withdraw/stand, retreat hex, hit allocation,\n"
-            + "   advance, leader placement, Army Commander replacement, ambush,\n"
-            + "   reactions). Seize Initiative, when offered, uses the fixed buttons\n"
-            + "   under End Turn.\n"
+            + "4. A turn needs no input from the opponent. Defender reactions\n"
+            + "   (D6 + named DRMs: give way, stand or firm), retreat hexes, hit\n"
+            + "   ties, leader placement and ambush are automatic for human and AI\n"
+            + "   alike; combat previews show the reaction odds and the log shows\n"
+            + "   every roll. Yellow numbered hexes/buttons are only the active\n"
+            + "   side's own choices: re-aiming fire, advancing after range-1 fire,\n"
+            + "   or Army Commander replacement. The purple star in the scoreboard\n"
+            + "   is the initiative holder, who acts first. When the second side can\n"
+            + "   seize it, the End Turn button says Seize Initiative Possible and\n"
+            + "   clicking it offers the attempt, a plain end of turn, or playing on.\n"
             + "5. Stacked hexes: click again to cycle pieces, or use the stack\n"
             + "   buttons under the context info.\n"
             + "6. Undo takes back the last command including its dice. Save stores\n"
@@ -735,6 +741,7 @@ public final class Main {
                     : "rejected: " + r.error()));
         }
         settleDecisions(controller);
+        checkSeizeMarking(controller, control, pngPath);
         if (controller.canEndTurn()) {
             GameController.SubmitResult r = controller.endTurn();
             System.out.println("Scripted End Turn (second side): "
@@ -1076,17 +1083,16 @@ public final class Main {
             }
             System.out.println("Animation continuity (lunge/parallel retreat+advance) check: PASS");
 
-            // Decision split: lunge script ends with a pending
-            // decision, the attacker is carried at the border into
-            // the retreat script, and advances from there in a third
-            // submission -- never gliding back to its hex centre.
+            // Decision split: lunge script ends with the active side's
+            // own pending choice, the attacker is carried at the border
+            // into the next script -- never gliding back to its hex centre.
             GameState mid = before.copy();
             try {
                 var setPending = GameState.class.getDeclaredMethod(
                         "setPending", com.roundshot.core.PendingDecision.class);
                 setPending.setAccessible(true);
-                setPending.invoke(mid, new com.roundshot.core.PendingDecision.CloseCombatReaction(
-                        defender.side(), attacker.id(), bHex, false));
+                setPending.invoke(mid, new com.roundshot.core.PendingDecision.AdvanceChoice(
+                        attacker.side(), attacker.id(), bHex));
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException(e);
             }
@@ -1195,6 +1201,9 @@ public final class Main {
         }
 
         // Single-option pending decision auto-resolves without a prompt.
+        // (Every decision the engine now raises has at least two options;
+        // this is the controller's defensive path, exercised synthetically
+        // with a one-target re-aim.)
         {
             GameState st = controller.state();
             Unit attacker = st.units().get(0);
@@ -1208,8 +1217,8 @@ public final class Main {
                 var setPending = GameState.class.getDeclaredMethod(
                         "setPending", com.roundshot.core.PendingDecision.class);
                 setPending.setAccessible(true);
-                setPending.invoke(st, new com.roundshot.core.PendingDecision.CloseCombatReaction(
-                        defender.side(), attacker.id(), target, false));
+                setPending.invoke(st, new com.roundshot.core.PendingDecision.TargetChoice(
+                        attacker.side(), attacker.id(), java.util.List.of(target), false, null));
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException(e);
             }
@@ -1354,6 +1363,7 @@ public final class Main {
         System.out.println(label + ": turn " + state.turn() + "/" + state.scenario().turns()
                 + ", phase " + state.phase()
                 + ", active " + state.activeSide()
+                + ", initiative " + state.initiativeHolder()
                 + ", CAP available " + state.capAvailable()
                 + ", pending " + (state.pending() == null ? "none"
                         : state.pending().decidingSide() + ": " + state.pending().description())
@@ -1365,20 +1375,52 @@ public final class Main {
         }
     }
 
-    /** Declines seize offers and answers pending decisions (declining AC replacement). */
+    /**
+     * After the first side ends its turn the human second side normally
+     * meets the seize criteria: the End Turn button must then carry the
+     * exact marking, and the panel is rendered in that state at both
+     * window heights (scoreboard initiative star included).
+     */
+    private static void checkSeizeMarking(GameController controller, ControlPanel control,
+                                          Path pngPath) throws Exception {
+        control.refresh();
+        if (!controller.seizePossibleForHuman()) {
+            System.out.println("Seize marking check: no seize available here ("
+                    + controller.seizeIneligibilityReason() + "), button is \""
+                    + control.endTurnButtonText() + "\"");
+            if ("Seize Initiative Possible".equals(control.endTurnButtonText())) {
+                throw new IllegalStateException("End Turn marked for a seize that is not legal");
+            }
+            return;
+        }
+        if (!"Seize Initiative Possible".equals(control.endTurnButtonText())) {
+            throw new IllegalStateException("End Turn button is \""
+                    + control.endTurnButtonText() + "\", expected the exact seize marking");
+        }
+        GameController.SeizeInfo info = controller.seizeInfo();
+        System.out.println("Seize marking check: PASS (button \"Seize Initiative Possible\", "
+                + info.challenger() + " vs holder " + info.holder() + ", "
+                + EventText.percent(info.successProbability()) + " success, "
+                + info.attemptsLeft() + " attempt(s) left, " + info.capAvailable() + " CAP)");
+        for (int height : new int[]{PANEL_HEIGHT_800, PANEL_HEIGHT_1080}) {
+            Path path = siblingPng(pngPath, "-panel-seize-" + height);
+            writePng(renderPanel(control, height), path);
+            System.out.println("Rendered control panel, seize possible, at height "
+                    + height + ": " + path + " (" + Files.size(path) + " bytes)");
+        }
+    }
+
+    /** Answers the active side's pending decisions (declining AC replacement). */
     private static void settleDecisions(GameController controller) {
         for (int i = 0; i < 20; i++) {
             GameState state = controller.state();
             if (state.phase() == GameState.Phase.GAME_OVER) return;
-            if (controller.seizeOffered()) {
-                GameController.SubmitResult r = controller.declineSeize();
-                System.out.println("Scripted Decline Seize Initiative: "
-                        + (r.ok() ? "ok" : "rejected: " + r.error()));
-                if (!r.ok()) return;
-                continue;
-            }
             PendingDecision pending = state.pending();
             if (pending == null) return;
+            if (!pending.decidingSide().equals(state.activeSide())) {
+                throw new IllegalStateException("Pending decision for the non-active side: "
+                        + pending);
+            }
             int option = pending instanceof PendingDecision.AcReplacement
                     ? pending.options().size() - 1 : 0;
             GameController.SubmitResult r = controller.resolveDecision(option);

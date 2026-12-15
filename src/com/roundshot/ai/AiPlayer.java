@@ -15,8 +15,10 @@ import java.util.List;
  */
 public interface AiPlayer {
     /**
-     * Chooses the next command for this side: activation, pending reaction
-     * or seize-initiative decision, whichever is currently open.
+     * Chooses the next command for this side's own turn: an activation,
+     * its own pending decision (re-aiming fire, advancing, Army Commander
+     * replacement), or ending the turn, with or without a seize attempt.
+     * The opponent's turn never asks this side anything.
      *
      * @param budgetMillis wall-clock budget for this decision
      */

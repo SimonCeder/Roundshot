@@ -225,11 +225,14 @@ final class TablesDialog {
         panel.add(table(model, new int[]{220, 80, 320}));
         JLabel note = new JLabel("<html><div style='width:560px'>Eligibility and exceptions (engine rules): Skirmish — SK/Horsemen;"
                 + " Charge — Horsemen; Close Combat — not Cannons, 2 CAP for SK/Horsemen;"
-                + " Ambush — inactive player, SK/HU, 0 CAP;"
+                + " Ambush is automatic and free (a qualified SK/HU in Woods/Hill/Swamp always"
+                + " attempts it, once per turn; nobody is asked);"
                 + " Rally 0 CAP for a Charismatic leader;"
-                + " SSR move-cost overrides (e.g. Rigid Artillery) replace the Move cost;"
-                + " scenario trait CAP caps can lower other costs."
-                + " Seize Initiative pays 1 stored CAP, not pool CAP.</div></html>");
+                + " SSR move-cost overrides (e.g. Rigid Artillery) replace the Move cost."
+                + " Defender reactions are automatic too: D6 + named DRMs, 2 or less gives way,"
+                + " 3-4 stands, 5 or more is firm (exact odds in every combat preview, the roll"
+                + " itself in the log). Seizing the initiative is part of ending the second"
+                + " side's turn and pays 1 CAP remaining that turn, before storage.</div></html>");
         note.setAlignmentX(Component.LEFT_ALIGNMENT);
         panel.add(note);
 
@@ -267,7 +270,7 @@ final class TablesDialog {
             case "CHARGE" -> "Charge";
             case "RALLY" -> "Rally";
             case "LEADER_MOVE" -> "Move leader";
-            case "AMBUSH" -> "Ambush (reaction)";
+            case "AMBUSH" -> "Ambush (automatic)";
             case "BAGGAGE_MOVE" -> "Move baggage train";
             default -> action;
         };

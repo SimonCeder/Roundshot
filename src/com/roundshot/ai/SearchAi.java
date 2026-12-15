@@ -8,13 +8,17 @@ import com.roundshot.core.Side;
 import java.util.List;
 
 /**
- * The Roundshot AI: win model + plan layer, tactical CAP layer and reaction
- * layer. {@link AiDifficulty#NORMAL} is greedy 1-activation with the full
- * plan. {@link AiDifficulty#HARD} is the search-tier implementation: wider
- * candidate evaluation, deterministic work tiers (no wall-clock cutoff),
- * full Monte Carlo finalist evaluation with common random numbers, complete
- * pending-reaction resolution inside every simulation, folded CAP-reduction
- * declarations and higher-sample inner reactions.
+ * The Roundshot AI: win model + plan layer and tactical CAP layer.
+ * {@link AiDifficulty#NORMAL} is greedy 1-activation with the full plan.
+ * {@link AiDifficulty#HARD} is the search-tier implementation: wider
+ * candidate evaluation, deterministic work tiers under a safety deadline,
+ * full Monte Carlo finalist evaluation with common random numbers, folded
+ * CAP-reduction declarations and an end-of-own-turn continuation value.
+ * There is no reaction layer: defender reactions are an engine rule
+ * sampled inside every simulation, so this AI is only ever asked for its
+ * own turn -- activations, its own pending re-aim/advance/replacement
+ * choices, and whether to end with a seize attempt, which the tactician
+ * prices exactly.
  */
 public final class SearchAi implements AiPlayer {
     private final Side side;
@@ -76,13 +80,10 @@ public final class SearchAi implements AiPlayer {
         tactician.startDeadline(budgetMillis);
         if (state.pending() != null) {
             int samples = budgetMillis >= 1500 ? 24 : budgetMillis >= 600 ? 12 : 9;
-            int option = tactician.chooseReactionOption(state, side, plan,
+            int option = tactician.choosePendingOption(state, side, plan,
                     samples, rng.state() + state.turn() * 131L, 0);
             choice = new Command.ResolveDecision(
                     Math.min(option, legal.size() - 1));
-        } else if (state.phase() == GameState.Phase.SEIZE_INITIATIVE) {
-            choice = tactician.chooseSeize(state, legal, side, plan,
-                    budgetMillis >= 1500 ? 24 : budgetMillis >= 600 ? 12 : 9);
         } else if (difficulty == AiDifficulty.HARD) {
             choice = tactician.chooseSearch(state, legal, side, plan, budgetMillis);
         } else {

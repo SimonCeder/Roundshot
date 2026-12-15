@@ -83,10 +83,11 @@ final class ScenarioInfoDialog {
         String tier = ScenarioCatalog.tierText(scenario);
         if (!tier.isEmpty()) sb.append(" · ").append(tier);
         sb.append(" · ").append(scenario.turns()).append(" game turns")
-                .append(" · ").append(InfoText.sideName(scenario.firstSide())).append(" first\n");
+                .append(" · ").append(InfoText.sideName(scenario.firstSide())).append(" starts with the initiative\n");
         sb.append("Now: turn ").append(state.turn()).append('/').append(scenario.turns())
                 .append(", ").append(InfoText.sideName(state.activeSide())).append(" to act, ")
-                .append(state.capAvailable()).append(" CAP");
+                .append(state.capAvailable()).append(" CAP, initiative ")
+                .append(InfoText.sideName(state.initiativeHolder()));
         for (Side side : scenario.sides()) {
             sb.append(" · ").append(InfoText.sideName(side)).append(' ')
                     .append(EventText.vp(state.totalVp(side))).append(" VP");

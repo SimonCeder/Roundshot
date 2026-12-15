@@ -21,8 +21,8 @@ battles are outside scope.
   `DRM`: modifier added to a die roll. `SSR`: scenario-scoped modifier set.
   `R1/R2/R3`: hex distance 1/2/3.
 - Dice: D6 = 1..6. D10 = 0..9.
-- State: turn number, phase (`SEIZE_INITIATIVE | ACTIVATION | GAME_OVER`),
-  turn order, active side, available CAP, stored CAP per side, permanent
+- State: turn number, phase (`ACTIVATION | GAME_OVER`), initiative
+  holder, turn order, active side, available CAP, stored CAP per side, permanent
   base-CAP reductions, seize attempts used, units, leaders, baggage,
   overstack flags, permanent VP, pending decision, outcome, turn-start
   positions, CAP-reduction use, ambush use.
@@ -35,6 +35,13 @@ battles are outside scope.
 - No hidden state. A command is validated before mutation. Resolution may
   pause on exactly one pending decision; no new activation starts until the
   current activation, including reactions, is complete.
+- A side plays its whole turn with no input from the opponent, whoever
+  controls either side. Defender reactions (§7.3), retreat and withdraw
+  destinations, displacement chains, hit-allocation ties, leader
+  following/placement and ambush are engine rules. The only pending
+  decisions are the active side's own: re-aiming fire, advancing after
+  range-1 fire, and Army Commander replacement at the start of its own
+  turn.
 
 ## 1. Board and terrain
 
@@ -103,10 +110,14 @@ battles are outside scope.
 
 ## 3. Turn sequence and CAP
 
-1. Optional seize-initiative attempt by the side scheduled second (§11).
-2. First side turn. Victory check.
-3. Second side turn. Victory check.
-4. Turn number increments; repeat until victory or turn limit.
+The scenario's first side starts with the initiative. The holder acts
+first in every game turn; the order is fixed when the game turn begins.
+There is no round-start phase.
+
+1. Initiative holder's turn. Victory check.
+2. Other side's turn. It may end that turn with a seize attempt (§11);
+   success changes the holder from the next game turn. Victory check.
+3. Turn number increments; repeat until victory or the turn limit.
 
 - Turn CAP pool:
   `max(0, scheduled base CAP - permanent reductions) + stored CAP + f(D6)`,
@@ -115,11 +126,12 @@ battles are outside scope.
   Permanent reductions still subtract from the scheduled value.
 - Activations are sequential, in any order, while CAP permits. A unit,
   leader, or baggage may activate at most once in its side's turn.
-  Reactions do not consume the reacting piece's activation.
+  Automatic reactions and ambush do not consume the reacting piece's
+  activation.
 - Acted flags reset at the start of the owning side's turn. Ambush use is
-  tracked separately per unit and turn.
-- Ending a turn with unspent CAP is legal. Unspent pool CAP is lost except
-  AC storage (§11).
+  tracked separately per unit and reset at the start of each side turn.
+- Ending a turn with unspent CAP is legal. Unspent pool CAP is lost;
+  AC storage (§11) is a separate amount, not a carry-over of the pool.
 - CAP reduction: once per turn, one unit that starts the turn in the AC hex
   may reduce the cost of its next CAP-costing action by 1, if the pool is
   at least 1 before payment. Minimum paid cost is 0.
@@ -136,10 +148,10 @@ battles are outside scope.
 | Leader Move | 0 | leader |
 | Baggage Move | 2 | baggage |
 | Escape | 1 | unit on its side's exit hex, move > 0 |
-| Ambush | 0 | reaction only, §10 |
+| Ambush | 0 | automatic only, §10 |
 
 - CANNONS cannot Close Combat or Charge. GR cannot Skirmish.
-- Scenario traits may replace or cap a listed cost.
+- A scenario trait may replace the Move cost.
 
 ## 4. Stacking and movement
 
@@ -159,7 +171,7 @@ battles are outside scope.
 - Scenario immobility bars movement actions for matching side/type through
   a stated turn; firing is unaffected.
 - If a unit enters a hex containing only enemy leader(s), each such leader
-  moves to a nearest hex containing a friendly unit; owner breaks ties.
+  is placed automatically with a nearest friendly unit (§10.3).
 - Escape removes the unit from play from its exit hex. It is not an
   elimination, awards no VP, and triggers no ambush.
 
@@ -175,8 +187,10 @@ battles are outside scope.
 ## 6. Morale
 
 - Effective MP:
-  `current MP + terrain morale bonus + highest applicable leader rating`,
-  unless a reaction substitutes a stated MP value.
+  `current MP + terrain morale bonus + highest applicable leader rating`.
+  Morale checks are not defender reactions (§7.3): they remain for
+  displacement, retreat/withdraw next to an enemy, and traits that name
+  one.
 - Leader rating applies only to same-nationality units, unless scenario
   data marks the leader foreign-exempt. Only the highest applicable rating
   in the hex counts.
@@ -199,19 +213,24 @@ battles are outside scope.
 - Dice count:
   `max(0, min(chart maximum if present, base dice + all dice deltas))`.
 - Base dice deltas:
-  - MP 1: -1 die. INFANTRY at MP 1-2: -1 die.
-  - EL at R1 or Close Combat: +1 die.
+  - Reduced MP caps the chart dice at 2: any unit at MP 1, and INFANTRY
+    at MP 1-2, before other dice deltas.
+  - EL at R1, Defensive Fire or Close Combat: +1 die.
   - Trait, fortified-city, and target effects as stated.
 - Each D10 hits iff `roll + net DRM >= threshold`, except natural 9 always
   hits and natural 0 always misses.
 - Each hit reduces one target unit by 1 MP. Allocate hits sequentially to
-  a currently highest-MP unit in the target hex; owner breaks ties.
+  a currently highest-MP unit in the target hex. Ties are automatic and
+  protect valuable units: the tied unit with the lowest
+  `100*VP + quality rank + 2*MP` takes the hit (rank EL 60, CV 50, LI 45,
+  AR 40, DR 35, SK 25, HU 20, GR 15), then the lowest unit id.
 - At MP 0 a unit is eliminated, except EL and SK roll D6: 1-2 leaves the
   unit alive at MP 1 instead.
 - Long-range floor: FIRE3 cannot reduce a unit below MP 1.
 - Combat preview must expose chart cell, dice deltas, cap/floor, threshold,
   DRM terms, hit probability, expected hits, and hit distribution without
-  mutating state.
+  mutating state. Reaction preview likewise exposes each defender's named
+  DRMs and exact band probabilities from the pipeline that rolls it.
 
 ### 7.2 Terrain DRM
 
@@ -224,47 +243,109 @@ battles are outside scope.
 - Hill/entrenchment gating and ignore-entrenchment apply per §1.
 - HORSEMEN charging a unit in CLEAR: +1 DRM, unless an SSR removes it.
 
-### 7.3 Fire
+### 7.3 Automatic defender reactions
+
+Nobody chooses a reaction. The same table applies to human and AI
+defenders, and every roll is logged with its die, named DRMs, total, band
+and outcome. Reactions are rolled for fire, Close Combat and Charge only:
+defensive fire and ambush dice never provoke one, and re-aimed fire (§7.4)
+rolls no second reaction. All reactions in the target hex are rolled first,
+in unit-id order, so a leader following one withdrawing unit cannot change
+another unit's roll; withdrawals then resolve in the same order.
+
+Who rolls:
+
+- Fire: only SK, HU and DR. CV, formed infantry and AR are not driven off
+  by fire alone and have no reaction.
+- Close Combat and Charge: every defender, except that AR never rolls and
+  an automatic-retreat trait (§13) gives way with no die.
+- AR in Close Combat stands; AR against a Charge is shaken with no die.
+
+A rolling defender rolls `R = D6 + DRM`:
+
+| R | Band |
+|---|---|
+| 2 or less | give way |
+| 3-4 | stand |
+| 5 or more | firm |
+
+DRMs, all cumulative and named in previews and the log:
+
+- Weight: defender weight minus attacker weight, capped at +/-2.
+  Weights: SK/HU 1, DR/GR/AR 2, LI/CV 3, EL 4.
+- Doctrine: SK/HU/GR -1, DR 0, LI/EL/CV +1.
+- Defender's terrain (the position itself, not the gated combat-DRM
+  relation, except entrenchment): HILL +1; WOODS +2, or +3 in total for
+  SK; TOWN +2; ENTRENCHMENT +2 only across its three works hexsides and
+  not for a unit that ignores entrenchment; FORT +3; SWAMP, RIVER or
+  BRIDGE -1; CLEAR -1 only for SK/HU against heavier horsemen.
+- Charged by heavier troops: -1. Under fire: -1 for SK/HU/DR.
+- Defender at MP 1: -1.
+- Best applicable leader in the hex (same nationality, or foreign-exempt):
+  rating 1-2 gives +1, rating 3-4 gives +2, rating 0 gives nothing.
+- Scenario traits: each applicable `REACTION_DRM` effect (§13), including
+  one limited to attacks by horsemen.
+
+What the bands mean:
+
+- Give way, SK/HU/DR/CV: withdraw one hex before combat (§10.2) if a legal
+  destination exists. Trapped, the unit is shaken instead; no MP is lost
+  for being trapped.
+- Give way, GR/LI/EL: shaken. Formed infantry never withdraws before
+  combat.
+- Shaken in Close Combat or Charge: no defensive fire, and the unit
+  retreats after the attacker's dice if it is still alive and still in the
+  target hex. If defensive fire eliminates the attacker before those dice,
+  shaken defenders stay. Shaken under fire simply stays in the hex.
+- Stand and firm: defensive fire where eligible (Close Combat and Charge).
+  Firm has no further effect except for horsemen against a Charge: the
+  first firm horseman in unit-id order countercharges instead of defensive
+  fire, rolling CHARGE dice simultaneously with the charger; any other
+  stand/firm defender defensive-fires where eligible.
+- Defensive-fire eligibility: the defender is alive and still in the target
+  hex, has no no-fire trait, and has a FIRE1 chart cell. Defensive fire
+  resolves in unit-id order before the attacker's dice.
+
+### 7.4 Fire
 
 1. Target must be enemy-occupied, in chart range, and in LOS.
 2. Non-CANNONS must target a nearest eligible enemy hex; attacker breaks
    distance ties. CANNONS may target any eligible hex.
-3. DR/HU in the target hex may attempt withdraw (§10) before dice.
-   If it leaves, attacker may fire at it if still eligible, or select
-   another eligible target, or cancel with CAP spent. No second withdraw
-   against the same Fire action.
+3. SK/HU/DR in the target hex react (§7.3). If anyone withdrew, the
+   attacker re-aims at a currently legal target (the original hex included
+   if it is still legal) or cancels with CAP spent; if no legal target
+   exists the fire is cancelled. This is the active side's own pending
+   decision, and the re-aimed fire provokes no second reaction.
 4. Roll dice and allocate hits (§7.1).
-5. If FIRE1 empties the target hex, a non-CANNON firer may advance into it.
+5. If FIRE1 empties the target hex, a non-CANNON firer may advance into it
+   if the advance itself is legal; staying places any lone leaders there
+   automatically (§10.3).
 
-### 7.4 Skirmish
+### 7.5 Skirmish
 
-- Move exactly 1 hex and fire once, in either declared order.
+- SK or HORSEMEN: move at most 1 hex and fire once, in either declared
+  order, or only one of the two.
 - Entering stop terrain does not cancel the fire step.
-- Fire legality, nearest target, LOS, and withdraw are evaluated when the
+- Fire legality, nearest target, LOS, and reactions are evaluated when the
   fire step occurs. If a declared target becomes illegal after moving,
   attacker re-aims or cancels the fire step; CAP remains spent.
-- Ambush and lone-leader placement resolve during the move step.
+- Ambush and lone-leader placement resolve automatically during the move
+  step. Fire-then-move offers no advance after the fire; move-then-fire
+  follows §7.4 step 5.
 
 ## 8. Close Combat
 
-- Target is an adjacent enemy-occupied hex. Attacker pays §3 cost.
-- Withdraw-eligible defenders (LIGHT_FOOTMEN/HORSEMEN against INFANTRY)
-  choose withdraw or stand before morale checks.
-  - Withdraw uses §10. DR/HU use effective MP 4 for the check.
-  - Success: defender moves; if the hex is vacated, attacker advances and
-    the action ends.
-  - Failure: no Defensive Fire; defender retreats after attacker dice if
-    alive.
-- Standing sequence:
-  1. Each defender morale-checks. Exception: INFANTRY stacked with CANNON:
-     infantry checks first; pass makes the cannon pass; fail makes the
-     cannon check separately.
-  2. Each defender that passed may Defensive Fire at the attacker.
-  3. Attacker rolls CLOSE dice.
-  4. Each surviving defender that failed morale retreats (§10).
-  5. If the target hex is vacated, attacker must advance, unless advance
-     is barred by impassable terrain or stacking.
-- Simultaneous dice are rolled before hit allocation from either side.
+- Target is an adjacent enemy-occupied hex, not a fortified-city hex.
+  Attacker pays the §3 cost; CANNONS cannot declare it.
+- Every defender reacts (§7.3); those that gave way and can withdraw do so
+  before any dice. If the hex is vacated, the attacker advances and no
+  combat dice are rolled.
+- Otherwise: eligible stand/firm defenders defensive-fire in unit-id order;
+  then, if the attacker is alive and defenders remain, the attacker rolls
+  CLOSE dice; then surviving shaken defenders still in the hex retreat
+  (§10.2).
+- If the target hex is vacated, the attacker must advance, unless advance
+  is barred by impassable terrain or stacking.
 
 ## 9. Charge
 
@@ -272,58 +353,94 @@ battles are outside scope.
   has LOS to the target hex, and has a path of at most its charge
   range in entered hexes ending adjacent to the target.
 - Charge ranges: CV 1; DR/HU 2.
-- Path hexes must satisfy stacking. Stop terrain may not be traversed,
-  subject to §1 overrides. Fortified-city hexes may not be targeted.
-- Charger moves along the path; ambush may trigger (§10). Then reactions:
-  - INFANTRY: morale; Defensive Fire if pass; retreat if fail and alive.
-  - LIGHT_FOOTMEN and CANNONS: automatic morale failure, no
-    Defensive Fire, retreat if alive after charger dice.
-  - HORSEMEN: choose withdraw or countercharge, then morale-check.
-    DR/HU withdraw uses effective MP 4 and DRM -1/-2 respectively; exact
-    equality between modified roll and effective MP inflicts 1 hit before
-    a successful DR/HU withdraw. Successful countercharge rolls CHARGE
-    dice simultaneously with the charger. Failure: retreat if alive.
-- Two defenders: morale/reaction choices first, Defensive Fire next,
-  withdraw movement next, simultaneous dice next, retreats last.
-- If the target hex is vacated, charger must advance, subject to §8 limits.
+- Path hexes must satisfy stacking. Stop terrain may not be traversed
+  (the final adjacent hex may be stop terrain), subject to §1 overrides.
+  Fortified-city hexes may not be targeted.
+- The charger moves along the path; automatic ambush may trigger (§10.1).
+  If the target has been vacated meanwhile, an adjacent charger advances.
+- Every defender then reacts (§7.3) and withdrawals resolve. If defenders
+  remain, eligible stand/firm defenders other than the countercharger
+  defensive-fire; then the charger rolls CHARGE dice, simultaneously with
+  a firm horseman's countercharge if there is one (both pools rolled before
+  either side's hits are allocated); then surviving shaken defenders still
+  in the hex retreat.
+- If the target hex is vacated, the charger must advance, subject to the
+  §8 limits.
 
 ## 10. Ambush, retreat, withdraw, displacement
 
 ### 10.1 Ambush
 
-- Trigger: enemy unit moves or charges into a hex adjacent to an eligible
-  ambusher in WOODS, HILL, or SWAMP.
-- Eligible: LIGHT_FOOTMEN and HU. Once per unit per turn;
-  owner may decline. Only an attempt consumes the allowance.
-- Attempt: D6 1-2 = ambusher rolls CLOSE dice against the mover;
+- Trigger: an enemy unit moves, skirmish-moves or charges into a hex
+  adjacent to an eligible ambusher in WOODS, HILL, or SWAMP. A
+  fortified-city hex cannot be ambushed into. Retreat, withdraw, advance,
+  leader and baggage movement and escape trigger no ambush.
+- Eligible: SK and HU, plus units covered by `ambush-achieved`. Once per
+  ambusher per side turn. A qualified ambusher always attempts it: there is
+  no decline, and the attempt consumes its allowance. After one attempt,
+  another qualified ambusher adjacent to the same hex attempts in turn
+  before the mover continues.
+- Attempt: D6 1-2 = ambusher rolls CLOSE dice against the mover's hex;
   3-5 = no effect; 6 = ambusher loses 1 MP.
-- No morale check or Defensive Fire for the mover. Mover continues if alive.
+- No reaction roll, morale check or Defensive Fire for the mover: the
+  ambush is the reaction. The mover continues its path and any charge or
+  skirmish continuation if alive.
 - Scenario `ambush-achieved` may make matching units eligible through a
-  stated turn and their attempts automatic successes with no D6.
+  stated turn and their automatic attempts succeed with no D6. Qualifying
+  terrain, adjacency and once-per-turn still apply.
 
 ### 10.2 Retreat and withdraw
 
-- Move 1 hex to a destination that increases distance from the attacker
-  hex if such a legal destination exists; otherwise a legal destination
-  that does not decrease distance.
-- Destination may not contain enemy units. Stacking and impassable-terrain
-  limits apply, subject to displacement below.
-- If destination is adjacent to any enemy unit, morale-check after moving;
-  failure loses 1 MP. The move still occurs.
-- If no legal destination exists, lose 1 MP and remain in place if alive.
+Destinations are scored by the engine, never chosen by a player, for
+withdrawal before combat, forced retreat and every displacement step.
+
+- A legal destination is an adjacent hex strictly farther from the attacker
+  hex than the unit's current hex, with no enemy units, satisfying stacking
+  and impassable-terrain limits, subject to displacement below, and not
+  already in the current chain.
+- Score: terrain safety (FORT 120, ENTRENCHMENT 90, TOWN 80, WOODS 70 or
+  100 for SK, HILL 60, CLEAR 0, BRIDGE -60, SWAMP -70, RIVER -80), plus
+  20 per hex of distance from the attacker, minus enemy exposure (300 per
+  enemy unit at distance 1, 60 at 2, 15 at 3); plus VP-hex value times 150
+  (30 if a friendly unit already holds it), 100 times the VP of enemy
+  baggage there, 40 per friendly unit in the hex, 25 per friendly unit
+  next to it, 50 per friendly leader in it, minus 8 per hex to the nearest
+  friendly leader; minus `600 + unit value` (§7.1) for displacing a
+  friendly unit, or `10000 + unit value` if the displacement would destroy
+  it. Highest score wins; exact ties go to the earliest hex label, then the
+  lowest displaced unit id, a plain move first.
+- No legal destination: a withdrawal does not happen and the unit is shaken
+  (§7.3); a forced retreat loses 1 MP and the unit remains in place.
+- If the destination is adjacent to any enemy unit, morale-check after
+  moving; failure loses 1 MP. The move still occurs.
 - Displacement: a destination that would violate stacking may instead
   displace one friendly unit there. That unit retreats recursively under
-  the same rules. Only chains that can complete are offered. A unit/hex
+  the same rules and scoring. Only viable options exist: a displacement
+  counts only if the displaced unit itself has a legal retreat, checked
+  recursively, unless it is destroyed instead of retreating. A unit/hex
   already in the chain cannot repeat; maximum depth 16.
-- Order per displacement step: choose destination; moving unit morale
-  check for the displacement, failure -1 MP and abort if eliminated;
-  displaced unit check, failure -1 MP but still moves; displaced unit
-  retreats; moving unit enters; enemy-adjacency checks after each move.
-- A unit with a retreat-destroyed effect is eliminated instead of
-  retreating; it still Defensive Fires where §8/§9 allows.
-- Leaders stacked with a withdrawing unit may each move with it at no cost
-  or remain. Leaders left without friendly units are placed per §4 after
-  the chain completes.
+- Order per displacement step: the moving unit morale-checks, failure
+  -1 MP and abort if eliminated; a retreat-destroyed displaced unit is
+  eliminated, otherwise it morale-checks, failure -1 MP but still moves;
+  the displaced unit retreats first; the moving unit enters; enemy-adjacency
+  checks follow each move.
+- A unit with a retreat-destroyed effect is eliminated instead of a forced
+  retreat, and instead of retreating when displaced. It defensive-fires
+  only where its reaction allows it (AR stands in Close Combat and is
+  shaken by a Charge).
+
+### 10.3 Leaders following and placement
+
+- Leaders stacked with a withdrawing unit follow it automatically, if no
+  friendly unit remains in the hex and they may cross into the destination.
+  Displaced units do not take leaders with them.
+- A leader left without a friendly unit is placed with a nearest friendly
+  unit after the chain or combat completes. Distance ties are scored:
+  terrain safety (§10.2, no SK woods bonus), plus 100 times VP-hex value,
+  minus enemy exposure, plus the value (§7.1) of friendly units there in
+  full for units the leader can benefit and a quarter otherwise; the
+  earliest hex label breaks exact ties. With no friendly unit anywhere the
+  leader stays put.
 
 ## 11. Leaders, storage, initiative, replacement
 
@@ -338,19 +455,31 @@ battles are outside scope.
   are eliminated, roll D6 once per such leader. On 1, leader is eliminated.
 - Eliminated leader: permanent base-CAP reduction +1 for its side and VP
   per §12. A surviving lone leader is placed per §4.
-- Storage: if the AC neither moves, rallies, nor remains in a hex where its
-  side attacks or is attacked during its side's turn, store CAP equal to AC
-  rating at end of turn.
-- Seize initiative: before the scheduled first side's CAP roll, the other
-  side may spend 1 stored CAP. Both roll D6 + AC rating. Higher total acts
-  first that game turn; tie keeps scheduled order. Attempts per AC are
-  limited to AC rating. Spent CAP is lost either way.
+- Storage: at the end of its side's turn, if the AC is alive and neither
+  moved, rallied, nor fought that turn (fought = in the attacking or target
+  hex when combat dice were rolled), store CAP equal to the AC rating. The
+  amount does not depend on unspent pool CAP, and a seize attempt neither
+  reduces it nor counts as fighting.
+- Seize initiative: an option on ending the second side's turn, never a
+  separate phase and never an opponent decision. It is legal only when the
+  other side held the initiative this game turn, a next game turn exists, at
+  least 1 CAP remains in the current pool, the ending side's AC is alive,
+  and that commander has attempts left. The attempt spends 1 of the
+  remaining current CAP before any storage, so stored CAP never pays for it;
+  then storage and the victory check resolve as usual. Both sides roll
+  D6 + AC rating (a dead holder AC rates 0); the challenger must exceed the
+  holder, a tie keeps the holder, and success changes the holder from the
+  next game turn. Attempts per commander are limited to the AC rating, so
+  a rating-0 commander cannot attempt one: 1 leftover CAP is often nearly
+  free, and the CAP cost alone would allow fishing every turn.
 - AC replacement: if no AC is alive, after the CAP roll and before
-  activations, one candidate leader attempts D6 <= rating. Candidate is a
-  leader with the most same-nationality units; owner breaks ties. After a
-  failed attempt, the side may pay 1 CAP for one further attempt that turn.
-  Success makes that leader AC. A replacement AC has fresh seize attempts
-  equal to its rating.
+  activations, one candidate leader attempts D6 <= its Army Commander
+  rating, or the side declines. Candidates are the leaders with the most
+  units of their nationality (a foreign-exempt leader counts all of the
+  side's units); the active side breaks ties. After a failed attempt, the
+  side may pay 1 CAP for one further attempt that turn. Success makes that
+  leader AC and resets the side's seize attempts, so a replacement has
+  fresh attempts equal to its rating.
 
 ## 12. Victory and baggage
 
@@ -387,42 +516,46 @@ battles are outside scope.
 - Effects are modifier-pipeline entries. Dice deltas, DRM, cost changes,
   prohibitions, and retreat effects accumulate unless a cap/floor in §7.1
   applies.
-- Implemented trait definitions (`data/charts/ssr.txt`):
+- Effect codes: dice deltas and DRM for the attacker, a dice delta for
+  attacks on a held hex, no clear-charge bonus, no fire, no Close
+  Combat/Charge into named terrain, a replacement Move cost, retreat
+  destroys, `REACTION_DRM` (a defender reaction DRM, optionally only
+  against horsemen), automatic retreat from infantry Close Combat, and a
+  morale check to charge. An unknown or removed trait or effect code fails
+  by name rather than being guessed around.
+- The catalogue has 15 trait definitions (`data/charts/ssr.txt`):
   - `BAYONET_DOCTRINE`: INFANTRY +1 CLOSE die.
   - `FORTIFIED_CITY`: attacks into held TOWN/FORT use -2 dice; Close
     Combat/Charge may not target those hexes.
   - `INFANTRY_WITH_PIKES`: INFANTRY -1 DRM on FIRE1/FIRE2/Defensive Fire;
-    no clear-charge bonus against them; flank-die effect is inert because
-    no flank die is implemented.
+    no clear-charge bonus against them; +2 reaction DRM against horsemen.
   - `INFERIOR_ARTILLERY`: AR -1 die on fire and Defensive Fire.
   - `INFERIOR_HORSEMEN`: HORSEMEN -1 die in all combat.
   - `INFERIOR_INFANTRY`: INFANTRY -1 die on fire, Defensive Fire, Close.
   - `MATCHLOCK_INFANTRY`: INFANTRY -1 die on FIRE1/FIRE2/Close/
     Defensive Fire.
   - `RIGID_ARTILLERY`: AR Move costs 2 CAP; forced retreat destroys AR.
-  - `ROUGH_TERRAIN_MASTERY`: +1 fire/Defensive Fire die from WOODS, SWAMP,
-    or TOWN, subject to assignment terrain scope.
   - `SUPERIOR_CHARGING_CAVALRY`: CV cannot fire or Defensive Fire;
     +1 CLOSE/CHARGE die.
   - `SUPERIOR_HORSEMEN`: HORSEMEN +1 die in all combat.
   - `VOLLEY_FIRE`: INFANTRY at MP >= 3 gets +1 FIRE1/Defensive Fire die.
-
-  - `BAYONET_ASSAULT`: INFANTRY +1 CLOSE die; INFANTRY Close Combat costs
-    at most 2 CAP.
-  - `SHOCK_DOCTRINE`: all units +1 CLOSE/CHARGE die; Close Combat costs at
-    most 2 CAP.
-  - `FIERCE_SHOCK`: all units +1 CLOSE/CHARGE die; the attacker takes 1
-    automatic hit for each defender morale check passed in that Close
-    Combat/Charge.
-  - `ELUSIVE_HORSEMEN` / `VERY_ELUSIVE_HORSEMEN`: HORSEMEN withdraw morale
-    DRM -1 / -2.
-  - `ELUSIVE_LIGHT_HORSE`: HU withdraw DRM -2; HU automatically retreats
+  - `ELUSIVE_HORSEMEN` / `VERY_ELUSIVE_HORSEMEN`: HORSEMEN reaction
+    DRM -1 / -2, so they give way rather than stand.
+  - `ELUSIVE_LIGHT_HORSE`: HU reaction DRM -2; HU gives way with no die
     when targeted by Infantry Close Combat.
-  - `TENACIOUS_LINE`: LI that would be eliminated rolls D6; on 1 it remains
-    at MP 1, including forced-retreat destruction.
-  - `STEADY_INFANTRY`: HORSEMEN charging INFANTRY roll 1 fewer die.
-  - `MOUNTED_FIRE`: DR uses the LI chart row for FIRE1/FIRE2/Defensive Fire.
   - `UNWIELDY_CAVALRY`: CV morale-checks when charging; failure inflicts
     1 hit.
+
+  New traits are added as a scenario needs them, as data where an existing
+  effect code covers them.
+
+## 14. Saves
+
+- A save is the scenario, seed, side controls and command list, replayed
+  through the engine on load; dice are deterministic from the seed. The
+  current format is `format 2`, and an end of turn records whether it
+  included a seize attempt. Earlier saves are refused by name: they replay
+  opponent reaction decisions and round-start seize commands that no longer
+  exist.
 
 Formation/facing are not implemented.
