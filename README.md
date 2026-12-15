@@ -1,18 +1,18 @@
 # Roundshot
 
-An unofficial, fan-made hex-and-counter wargame engine for early-modern
-battles (roughly 1680–1720), written in Java (JDK 17+, no external
-dependencies) with a Swing/Java2D desktop UI. Primarily human vs AI (Normal and Hard);
+An hex-and-counter wargame engine for early-modern battles (roughly
+1650–1780), written in Java (JDK 17+, no external dependencies) with
+a Swing/Java2D desktop UI. Primarily human vs AI (Normal and Hard);
 hotseat two-player and AI-vs-AI spectator mode also exist. A side plays
 its whole turn with no input from the opponent: defender reactions,
 retreats, ambush and the rest of the bookkeeping are engine rules, the
 same for human and AI.
 
 Roundshot is inspired by early-modern hex wargames of the horse-and-musket
-era. It is **not affiliated with, endorsed by, or derived from the artwork
+era. The combat system owes a lot to Sean Chick's Horse & Musket series.
+It is **not affiliated with, endorsed by, or derived from the artwork
 or text of any published game**. If you enjoy this style of game, please
-support the original publishers — e.g. Hollandspiele's *Horse & Musket*
-series: <https://hollandspiele.com> 
+support e.g. *Horse & Musket* series: <https://hollandspiele.com> 
 
 ## Included scenario
 
