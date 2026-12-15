@@ -68,6 +68,15 @@ final class UiFuzz {
                 + " scenarios=" + data.scenarios().stream().map(ScenarioDef::name).toList()
                 + " graphicsMode=" + GraphicsAssets.load().describe());
 
+        // The scenario editor, driven headlessly on the shipped file:
+        // tools, forms, validation, save/reopen, test play, one AI game.
+        try {
+            System.out.println("   " + EditorSmoke.run(data, dataDir, null));
+        } catch (Exception e) {
+            System.out.println("FAILURE editor smoke: " + e);
+            e.printStackTrace(System.out);
+            System.exit(1);
+        }
         int totalFailures = 0;
         long started = System.nanoTime();
         for (ScenarioDef scenario : data.scenarios()) {

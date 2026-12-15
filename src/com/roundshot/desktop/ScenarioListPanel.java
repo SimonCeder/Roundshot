@@ -526,6 +526,19 @@ final class ScenarioListPanel extends JPanel {
                 sb.append(String.join(", ", mpText)).append(")<br>");
             }
 
+            List<Unit> named = units.stream().filter(u -> u.name() != null).toList();
+            if (!named.isEmpty()) {
+                sb.append("<b>Named units:</b><br>");
+                for (Unit u : named) {
+                    sb.append("&nbsp;&nbsp;").append(InfoText.escapeHtml(u.name()))
+                            .append(" · ").append(u.type().code())
+                            .append(" MP ").append(u.mp())
+                            .append(" · ").append(InfoText.escapeHtml(prettyNation(u.nationality())))
+                            .append(" · ").append(HexGrid.label(u.hex()))
+                            .append("<br>");
+                }
+            }
+
             List<Leader> leaders = initial.leaders().stream()
                     .filter(l -> l.side().equals(side)).toList();
             if (!leaders.isEmpty()) {

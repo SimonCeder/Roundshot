@@ -12,7 +12,7 @@ if parser and spec disagree, fix one deliberately. Companion:
 - Plain text, **UTF-8**, one directive per line.
 - `#` starts a comment; everything from `#` to end of line is ignored. Blank lines are ignored.
 - Tokens are separated by whitespace (spaces/tabs). Directives are lower-case as shown; enumerated values are upper-case as shown. The parser is case-sensitive: wrong case is an error, not silently corrected.
-- Names that would contain spaces use underscores instead: `scenario Kalisz`, leader `Duke_of_Menshikov`. No quoted strings anywhere in the format.
+- Names that would contain spaces use underscores instead: `scenario Kalisz`, leader `Duke_of_Menshikov`. The one quoted string in the format is a unit's display name, `name="..."` on a `unit` line (§2.7); `subtitle`/`background` take the rest of the line as prose.
 - Hex labels are a column letter `A`–`M` followed by a row number `1`–`9`, **but the board has 113 hexes, not 117**: the printed map is pointy-top, odd-r offset, with printed even rows shifted right, so **M2, M4, M6 and M8 do not exist and are invalid** (validation error, same as any off-board label). Odd printed rows (1, 3, 5, 7, 9) have A–M; even printed rows (2, 4, 6, 8) have A–L only. See RULES_SPEC §1. Never write M2/M4/M6/M8 in data; the parser rejects them.
 - Numbers: integers are written plain (`4`, `-1`); VP values may be fractional with a dot (`0.5`, `1`, `2`). No `+` signs, no thousands separators.
 - Unknown directives, wrong token counts, and unknown enumerated values are **errors**, reported with file name and line number. The parser never guesses.
@@ -28,6 +28,8 @@ if parser and spec disagree, fix one deliberately. Companion:
 ## 2. Scenario files: `data/scenarios/*.scenario`
 
 One file per scenario, conventionally named `NN_name.scenario` (e.g. `01_sedgemoor.scenario`). Directive order is free except that `scenario` should be first for readability; the parser must not depend on order. Each directive below may appear as noted.
+
+`ScenarioWriter` (data layer) writes a `ScenarioDef` back in this format — every directive below, deterministically ordered, so a parsed scenario round-trips equal and re-saving is a stable diff. What the format cannot say (an identifier with spaces, `#` in prose, two `victory-all` groups for one side, an off-board hex, a duplicate the parser rejects) is reported as a problem list with no text, never dropped; subtitle/background whitespace is collapsed per paragraph exactly as the parser does, and a multi-condition OR group becomes one `victory` line per condition. Comments and original directive order are not part of a `ScenarioDef`. `ScenarioDraft` is the mutable editor working copy (blank/from/load, live collections, `validate(charts)` combining `DataLoader.validateScenario` with the writer's problems, `save`). The Swing scenario editor over it (`./run.sh editor`) edits every directive below and is documented in `docs/SCENARIO_EDITOR.md`; trait definitions and charts stay hand-written data.
 
 ### 2.1 Header directives
 
@@ -47,7 +49,7 @@ background <free text paragraph...>
 - `first` — the side that starts with the initiative, so it acts first in the first Game Turn. Initiative is dynamic after that: the second side may end its turn with a seize attempt (RULES_SPEC §11), and success changes who acts first from the next Game Turn. Exactly once, required. `<SIDE>` must match a `side` directive (§2.2).
 - `provisional` — `true` = incomplete/unverified data; validator warns but accepts. `false` (or absent) = setup verified against the scenario book. At most once.
 - `date` — battle date, ISO `yyyy-MM-dd`. Display metadata and the chronological sort key for the scenario list; no rules effect. At most once; absent = validator warns and the scenario sorts after dated ones. (the example/the example use the New Style dates 19 Jul 1702 / 13 Feb 1706 in the approved clean-room texts, where the scenario-book transcription comments give the Old Style 9 Jul / 2 Feb.)
-- `subtitle` — clean-room descriptive subtitle, free text to end of line (the one exception to "no quoted strings": the rest of the line is taken verbatim, single-spaced; `#` still starts a comment, so subtitles must not contain `#`). Display only. At most once; absent = validator warns.
+- `subtitle` — clean-room descriptive subtitle, free text to end of line (the rest of the line is taken verbatim, single-spaced; `#` still starts a comment, so subtitles must not contain `#`). Display only. At most once; absent = validator warns.
 - `background` — clean-room background/battle description, free text to end of line as for `subtitle`. May appear multiple times; each line is one paragraph, joined with blank lines in order. Display only (scenario list detail and the in-game scenario-info dialog). Absent = validator warns.
 
 ### 2.2 Sides
@@ -163,7 +165,7 @@ leader-move-limit <LeaderName> <int>
 ### 2.7 Units
 
 ```
-unit <SIDE> <TYPE_CODE> mp <int> vp <number> nationality <NAT> at <HEX> [specific]
+unit <SIDE> <TYPE_CODE> mp <int> vp <number> nationality <NAT> at <HEX> [specific] [name="<free text>"]
 ```
 
 - One line per unit. `<TYPE_CODE>` is one of `EL LI GR SK DR CV HU AR` (eight types, plus leaders and baggage) (Elite / Line / Green infantry; SK is the light infantry) (RULES_SPEC §2.1) and must exist in `data/charts/units.txt`.
@@ -171,6 +173,7 @@ unit <SIDE> <TYPE_CODE> mp <int> vp <number> nationality <NAT> at <HEX> [specifi
 - `vp` is the elimination VP value: `0.5`, `1`, or `2` (other values parse but the validator warns). Counter defaults (Phase 0): LI 4 MP/1 VP, EL 4/2, CV 3/1, SK/DR/AR 2/1, GR/HU 2/0.5.
 - `nationality` as for leaders.
 - `specific` (optional trailing token) marks a specific/asterisk counter (named counter identity; no separate mechanical effect established).
+- `name="..."` (optional) is the **display name** of the regiment/formation the counter represents, e.g. `name="Västgöta regemente"`. Free Unicode text kept verbatim — spaces and `#` included — with `\"` and `\\` as the only escapes; a one-token name may also be written unquoted (`name=Jägare`). Blank, control characters, a duplicate `name=`, an unterminated quote or an unknown unit key are parse errors. **Display only**: no rule, command or AI evaluation keys off it, it need not be unique (the validator warns when two units of a side share one, since the log cannot tell them apart by name), and it is independent of `specific`. Shown in the side panel, hex tooltip, event/reaction log, scenario info and the scenario list's order of battle; unnamed units keep the generic `EL #3` label. Saves replay scenario + commands, so names survive save/load without a save-format change.
 - Starting stacking is validated: terrain limit + different-classes rule, except hexes marked `overstack`. Units of opposing sides may not start in the same hex.
 
 ### 2.8 Baggage / Supply Train
@@ -341,6 +344,7 @@ ssr <NAME> effect <EFFECT_CODE> [params...]
   - `NO_FIRE <scope>` — such units cannot fire at all, including Defensive Fire (Superior Charging Cavalry, CV).
   - `NO_CLOSE_OR_CHARGE_INTO <terrainList>` — hexes of these terrains held by this side cannot be targeted by Close Combat or Charge at all (Fortified City: `TOWN,FORT`).
   - `MOVE_CAP_COST <int> <scope>` — Move action costs this many CAP instead of the base cost (Rigid Artillery: AR move costs 2).
+  - `CAP_COST_AT_MOST <action> <int> <scope>` — that unit action (`MOVE`/`FIRE`/`SKIRMISH`/`CLOSE`/`CHARGE`; anything else is a validation error, as is a negative cap) costs at most this many CAP for such units, applied after any `MOVE_CAP_COST` override and before a declared CAP reduction; several applicable caps take the lowest. The effect code is supported and tested for future trait data (a shock-infantry-style trait, say), but no shipped trait uses it and the catalogue is unchanged.
   - `RETREAT_DESTROYS <scope>` — such a unit forced to retreat, or displaced, is destroyed instead; defensive fire only where its reaction allows it (Rigid Artillery: AR stands in Close Combat, is shaken by a Charge).
   - `REACTION_DRM <int> <scope> [VS_HORSEMEN]` — DRM on the automatic defender reaction roll (RULES_SPEC §7.3), optionally only against horsemen. Negative gives way more easily (Elusive Horsemen -1, Very Elusive Horsemen and Elusive Light Horse -2); positive stands firmer (Infantry with Pikes +2 `VS_HORSEMEN`). Several applicable effects accumulate, and each is named in the reaction preview and log. Any other third token is a validation error.
   - `AUTO_RETREAT_FROM_INFANTRY_CLOSE <scope>` — gives way with no reaction die when targeted by Infantry Close Combat, withdrawing if a legal hex exists and otherwise shaken (Elusive Light Horse, HU).

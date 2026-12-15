@@ -21,6 +21,8 @@ import com.roundshot.core.TerrainType;
 import com.roundshot.core.Unit;
 import com.roundshot.core.UnitType;
 import com.roundshot.data.DataLoader;
+import com.roundshot.data.ScenarioDraft;
+import com.roundshot.data.ScenarioWriter;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -64,6 +66,7 @@ public final class SelfTest {
         realDataTests(dataDir);
         scenarioTraitTests();
         automaticReactionTests();
+        editorDataTests(dataDir);
         desktopLabelTests(dataDir);
         System.out.println("SelfTest: " + checks + " checks, " + failures + " failure(s)");
         if (failures > 0) System.exit(1);
@@ -1202,6 +1205,67 @@ public final class SelfTest {
         checkThrows(DataLoader.DataException.class,
                 () -> DataLoader.parseUnits(new ChartData(), "u.txt", "action CLOSE cap 3 types XX\n"),
                 "parser: bad type in CAP override rejected");
+
+        // CAP_COST_AT_MOST, restored for future trait data (no shipped
+        // trait uses it, and this synthetic trait is test-only: the
+        // 15-entry catalogue check below reads a fresh syntheticCharts()).
+        ChartData capped = syntheticCharts();
+        DataLoader.parseSsr(capped, "ssr.txt", """
+                ssr TEST_CAP_CAP effect CAP_COST_AT_MOST CLOSE 2 INFANTRY
+                ssr TEST_CAP_CAP effect CAP_COST_AT_MOST MOVE 1 AR
+                ssr TEST_CAP_CAP effect CAP_COST_AT_MOST FIRE 5 INFANTRY
+                """);
+        Engine capCap = new Engine(scenario("ssr RED TEST_CAP_CAP nationality=REDNAT\n"
+                + "ssr RED RIGID_ARTILLERY\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit RED LI mp 4 vp 1 nationality OTHERNAT at C5\n"
+                + "unit RED AR mp 2 vp 1 nationality REDNAT at D5\n"
+                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n"),
+                capped, new ScriptedDice(3));
+        checkEq(2, capCap.capCost(new Command.CloseCombat(
+                unitAt(capCap, "F5", red).id(), h("G5"))),
+                "CAP_COST_AT_MOST: Infantry Close Combat 3 capped to 2");
+        checkEq(3, capCap.capCost(new Command.CloseCombat(
+                unitAt(capCap, "C5", red).id(), h("G5"))),
+                "CAP_COST_AT_MOST: nationality= scope leaves the other contingent at 3");
+        checkEq(1, capCap.capCost(new Command.MoveUnit(
+                unitAt(capCap, "D5", red).id(), List.of(h("D6")))),
+                "CAP_COST_AT_MOST: caps after the MOVE_CAP_COST override (Rigid AR 2 -> 1)");
+        checkEq(1, capCap.capCost(new Command.Fire(
+                unitAt(capCap, "F5", red).id(), h("G5"))),
+                "CAP_COST_AT_MOST: a cap above the base cost never raises it");
+        check(capCap.previewCombat(unitAt(capCap, "F5", red).id(),
+                CombatKind.CLOSE, h("G5")) != null,
+                "CAP_COST_AT_MOST: combat pipeline knows the code (no unknown-effect refusal)");
+        Engine capSubmit = new Engine(scenario("ssr RED TEST_CAP_CAP\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE GR mp 3 vp 1 nationality BLUENAT at G5\n"),
+                capped, new ScriptedDice(3, 1, 0, 0, 0));
+        int capBeforeClose = capSubmit.state().capAvailable();
+        capSubmit.submit(new Command.CloseCombat(
+                unitAt(capSubmit, "F5", red).id(), h("G5")));
+        checkEq(capBeforeClose - 2, capSubmit.state().capAvailable(),
+                "CAP_COST_AT_MOST: the submitted Close Combat really spends 2 CAP");
+        // Validator: only unit actions, non-negative cap, known scope.
+        try {
+            Path dir = java.nio.file.Files.createTempDirectory("roundshot-cap-cap");
+            java.nio.file.Files.createDirectories(dir.resolve("charts"));
+            java.nio.file.Files.createDirectories(dir.resolve("scenarios"));
+            java.nio.file.Files.writeString(dir.resolve("charts/ssr.txt"),
+                    "ssr OK_TRAIT effect CAP_COST_AT_MOST CLOSE 2 INFANTRY\n"
+                    + "ssr BAD_ACTION effect CAP_COST_AT_MOST RALLY 0 INFANTRY\n"
+                    + "ssr BAD_CAP effect CAP_COST_AT_MOST CLOSE -1 INFANTRY\n");
+            List<String> errors = DataLoader.validate(dir).errors();
+            check(errors.stream().noneMatch(e -> e.contains("OK_TRAIT")),
+                    "CAP_COST_AT_MOST: well-formed line validates: " + errors);
+            check(errors.stream().anyMatch(e -> e.contains("BAD_ACTION"))
+                    && errors.stream().anyMatch(e -> e.contains("BAD_CAP")),
+                    "CAP_COST_AT_MOST: non-unit action and negative cap are errors: " + errors);
+        } catch (java.io.IOException e) {
+            check(false, "CAP_COST_AT_MOST validator temp data: " + e);
+        }
+        checkEq(15, syntheticCharts().ssrDefs().size(),
+                "CAP_COST_AT_MOST: catalogue still 15, no trait added");
     }
 
     private static void ambushTests() {
@@ -3827,6 +3891,296 @@ public final class SelfTest {
                 () -> mystery.previewCombat(unitAt(mystery, "F5", red).id(),
                         CombatKind.FIRE1, h("G5")),
                 "traits: unknown effect code refuses rather than guessing");
+    }
+
+    // ------------------------------------------ named units / editor data APIs
+
+    /** Every directive the engine supports, in one synthetic scenario. */
+    private static final String FULL_DIRECTIVES = """
+            scenario Full_Test
+            turns 14
+            first BLUE
+            provisional true
+            date 1708-07-14
+            subtitle Åäö — a subtitle with "quotes"
+            background First paragraph, with "quoted prose" and åäö.
+            background Second paragraph.
+            hill-effects always
+            side RED baseCap 4
+            side BLUE baseCap 0
+            cap-schedule RED fromTurn 3 baseCap 5
+            cap-schedule BLUE fromTurn 4 baseCap 6
+            ssr RED INFANTRY_WITH_PIKES types=EL,LI nationality=REDNAT
+            ssr RED FORTIFIED_CITY terrains=TOWN
+            ssr BLUE RIGID_ARTILLERY
+            ssr-inactive BLUE VOLLEY_FIRE types=LI
+            terrain A1 CLEAR
+            terrain B2 HILL
+            terrain C2 WOODS
+            terrain D2 SWAMP
+            terrain E2 RIVER
+            terrain F2 BRIDGE
+            terrain G2 TOWN
+            terrain H2 TOWN
+            terrain I2 FORT
+            terrain G5 ENTRENCHMENT facing 1
+            impassable RIVER
+            terrain-effects SWAMP stop false blocksLos false
+            terrain-effects WOODS blocksLos false
+            fortified-city G2
+            vphex G2 1.5
+            vphex I2 2
+            vphex-group RED terrain TOWN per 2 vp 1
+            overstack F5
+            baggage RED at A5 vp 1 nationality REDNAT
+            baggage BLUE at M5 vp 0.5 nationality BLUENAT
+            leader RED Red_Boss rating 3 subordinateRating 2 role ARMY_COMMANDER nationality REDNAT charismatic true foreignLeaderExempt true at A5
+            leader RED Red_Sub rating 1 subordinateRating 1 role SUBORDINATE nationality OTHER charismatic false at E5
+            leader BLUE Blue_Boss rating 2 subordinateRating 2 role ARMY_COMMANDER nationality BLUENAT charismatic false at M5
+            unit RED EL mp 4 vp 2 nationality REDNAT at E5 specific name="Västgöta regemente"
+            unit RED LI mp 4 vp 1 nationality REDNAT at F5 name="1:a \\"gamla\\" #2 \\\\ kompani" # comment after a name holding a hash
+            unit RED CV mp 3 vp 1 nationality OTHER at F5
+            unit RED AR mp 2 vp 1 nationality REDNAT at F5
+            unit RED SK mp 2 vp 1 nationality REDNAT at D5 name=Jägare
+            unit RED HU mp 2 vp 0.5 nationality OTHER at C5
+            unit BLUE LI mp 4 vp 1 nationality BLUENAT at H5 name="Новгородский полк"
+            unit BLUE DR mp 2 vp 1 nationality BLUENAT at I5
+            unit BLUE GR mp 2 vp 0.5 nationality BLUENAT at K5
+            leader-move-limit Red_Boss 1
+            immobile BLUE GR throughTurn 2
+            ignore-entrenchment RED nationality=REDNAT types=EL,LI
+            ignore-entrenchment BLUE
+            ambush-achieved RED types=SK,HU throughTurn 3
+            ambush-achieved BLUE throughTurn 2
+            exit-hex RED A9
+            exit-hex BLUE M9
+            victory RED vp-at-least 4.5
+            victory RED eliminate-leader Blue_Boss
+            victory BLUE eliminate-all-units RED
+            victory BLUE escaped-at-least 2 including-type DR
+            victory BLUE escaped-at-least 3
+            victory-all RED hold-hex G2
+            victory-all RED leader-alive Red_Boss
+            timeout RED leader-alive Red_Boss
+            """;
+
+    private static void editorDataTests(Path dataDir) throws Exception {
+        ChartData charts = syntheticCharts();
+        ScenarioDef full = DataLoader.parseScenario("full.scenario", FULL_DIRECTIVES);
+
+        // Named units: Unicode, spaces, quotes, hash, backslash; unnamed stay null.
+        checkEq("Västgöta regemente", full.units().get(0).name(), "names: quoted Unicode with spaces");
+        check(full.units().get(0).specific(), "names: specific independent of name");
+        checkEq("1:a \"gamla\" #2 \\ kompani", full.units().get(1).name(),
+                "names: escaped quote/backslash and a hash inside quotes");
+        checkEq(null, full.units().get(2).name(), "names: unnamed unit is generic");
+        checkEq("Jägare", full.units().get(4).name(), "names: unquoted one-token form");
+        checkEq("Новгородский полк", full.units().get(6).name(), "names: Cyrillic");
+        for (String bad : List.of(
+                "unit RED LI mp 4 vp 1 nationality N at F5 name=\"unterminated\n",
+                "unit RED LI mp 4 vp 1 nationality N at F5 name=\"  \"\n",
+                "unit RED LI mp 4 vp 1 nationality N at F5 name=A name=B\n",
+                "unit RED LI mp 4 vp 1 nationality N at F5 name=\"bad \\x escape\"\n",
+                "unit RED LI mp 4 vp 1 nationality N at F5 name=\"glued\"x\n",
+                "unit RED LI mp 4 vp 1 nationality N at F5 nickname X\n")) {
+            checkThrows(DataLoader.DataException.class,
+                    () -> DataLoader.parseScenario("bad.scenario",
+                            "scenario X\nturns 3\nfirst RED\n" + bad),
+                    "names: rejected: " + bad.strip());
+        }
+
+        // Semantic round-trip: every directive, and every shipped scenario.
+        String written = ScenarioWriter.write(full);
+        checkEq(full, DataLoader.parseScenario("full2.scenario", written),
+                "writer: full-directive scenario round-trips equal");
+        checkEq(written, ScenarioWriter.write(DataLoader.parseScenario("full2.scenario", written)),
+                "writer: output is stable under re-save");
+        check(written.contains("name=\"Västgöta regemente\"")
+                        && written.contains("terrain G5 ENTRENCHMENT facing 1")
+                        && written.contains("ssr-inactive BLUE VOLLEY_FIRE types=LI")
+                        && written.contains("timeout RED leader-alive Red_Boss"),
+                "writer: names/facing/inactive trait/conditional timeout in text");
+        for (ScenarioDef shipped : DataLoader.loadAll(dataDir).scenarios()) {
+            checkEq(shipped, DataLoader.parseScenario("rt.scenario", ScenarioWriter.write(shipped)),
+                    "writer: shipped " + shipped.name() + " round-trips equal");
+            check(shipped.units().stream().allMatch(u -> u.name() == null),
+                    "names: shipped " + shipped.name() + " left unnamed");
+        }
+        // The other timeout forms, and an OR group flattened to its lines.
+        for (ScenarioDef.TimeoutOutcome outcome : List.of(
+                new ScenarioDef.TimeoutOutcome.BothLose(), new ScenarioDef.TimeoutOutcome.Draw(),
+                new ScenarioDef.TimeoutOutcome.SideWins(new Side("BLUE")))) {
+            ScenarioDraft d = ScenarioDraft.from(full);
+            d.setTimeout(outcome);
+            checkEq(d.toScenarioDef(),
+                    DataLoader.parseScenario("t.scenario", d.toText()),
+                    "writer: timeout " + outcome);
+        }
+        ScenarioDraft orGroup = ScenarioDraft.from(full);
+        orGroup.victoryGroups().set(0, new ScenarioDef.VictoryGroup(new Side("RED"), false,
+                List.of(new ScenarioDef.VictoryCondition.VpAtLeast(4.5),
+                        new ScenarioDef.VictoryCondition.HoldHex(h("I2")))));
+        ScenarioDef flattened = DataLoader.parseScenario("or.scenario", orGroup.toText());
+        check(flattened.victoryGroups().stream().filter(g -> !g.all())
+                        .allMatch(g -> g.conditions().size() == 1)
+                        && flattened.victoryGroups().size() == full.victoryGroups().size() + 1,
+                "writer: multi-condition OR group becomes one victory line each");
+
+        // Not representable: reported, no text, nothing silently dropped.
+        ScenarioDraft impossible = ScenarioDraft.from(full);
+        impossible.setName("Two Words");
+        impossible.setSubtitle("hash # here");
+        impossible.baseCap().remove(new Side("BLUE"));
+        impossible.victoryGroups().add(new ScenarioDef.VictoryGroup(new Side("RED"), true,
+                List.of(new ScenarioDef.VictoryCondition.HoldHex(h("I2")))));
+        impossible.units().add(new ScenarioDef.UnitSpec(new Side("RED"), UnitType.LI, 4, 1,
+                "REDNAT", HexGrid.toAxial(12, 1), false, "Off board"));
+        ScenarioWriter.Result refused = ScenarioWriter.tryWrite(impossible.toScenarioDef());
+        check(!refused.ok() && refused.text() == null, "writer: unrepresentable gives no text");
+        String problems = String.join(" | ", refused.problems());
+        check(problems.contains("not one token") && problems.contains("contains '#'")
+                        && problems.contains("no baseCap")
+                        && problems.contains("more than one victory-all")
+                        && problems.contains("does not exist"),
+                "writer: every problem named: " + problems);
+        checkThrows(DataLoader.DataException.class, impossible::toText,
+                "writer: toText throws listing the problems");
+
+        // Validation API: clean synthetic, blank draft, and one of each fault.
+        check(DataLoader.validateScenario(full, charts).errors().isEmpty(),
+                "validate: full synthetic has no errors: "
+                        + DataLoader.validateScenario(full, charts).errors());
+        DataLoader.ValidationReport blank = ScenarioDraft.blank().validate(charts);
+        check(blank.errors().stream().anyMatch(e -> e.contains("0 Army Commander"))
+                        && blank.errors().stream().anyMatch(e -> e.contains("has no units"))
+                        && blank.warnings().stream().anyMatch(w -> w.contains("no date")),
+                "validate: blank draft lists missing ACs/units/date: " + blank);
+        ScenarioDraft faulty = ScenarioDraft.from(full);
+        faulty.units().add(new ScenarioDef.UnitSpec(new Side("RED"), UnitType.LI, 4, 1,
+                "REDNAT", h("E5"), false, "Västgöta regemente"));
+        faulty.units().add(new ScenarioDef.UnitSpec(new Side("RED"), UnitType.CV, 3, 1,
+                "REDNAT", HexGrid.toAxial(12, 1), false));
+        faulty.ssrAssignments().add(new ScenarioDef.SsrAssignment(
+                new Side("RED"), "NO_SUCH_TRAIT", true));
+        faulty.ssrAssignments().add(faulty.ssrAssignments().get(2));
+        faulty.leaders().add(faulty.leaders().get(1));
+        faulty.capSchedule().add(faulty.capSchedule().get(0));
+        faulty.exitHexes().add(faulty.exitHexes().get(0));
+        DataLoader.ValidationReport report = faulty.validate(charts);
+        String errors = String.join(" | ", report.errors());
+        check(errors.contains("INFANTRY units stacked at E5")
+                        && errors.contains("nonexistent hex")
+                        && errors.contains("undefined SSR NO_SUCH_TRAIT")
+                        && errors.contains("duplicate SSR assignment")
+                        && errors.contains("duplicate leader name")
+                        && errors.contains("duplicate cap-schedule")
+                        && errors.contains("duplicate exit-hex"),
+                "validate: stacking/hex/trait/duplicates all listed: " + errors);
+        check(report.warnings().stream().anyMatch(w -> w.contains("both named")),
+                "validate: duplicate unit name warns, does not fail");
+
+        // Draft model: helpers, and edits never touch the source.
+        ScenarioDraft draft = ScenarioDraft.from(full);
+        draft.setTerrain(h("B5"), TerrainType.ENTRENCHMENT, null);
+        checkEq(3, draft.terrain().get(h("B5")).facing(), "draft: entrenchment defaults facing 3");
+        draft.setTerrain(h("B5"), TerrainType.WOODS, 1);
+        checkEq(null, draft.terrain().get(h("B5")).facing(), "draft: facing dropped off entrenchment");
+        draft.setTerrain(h("B5"), TerrainType.CLEAR, null);
+        check(!draft.terrain().containsKey(h("B5")) && draft.terrainAt(h("B5")) == TerrainType.CLEAR,
+                "draft: Clear removes the tile");
+        checkEq(3, draft.unitsAt(h("F5")).size(), "draft: unitsAt");
+        draft.clearPiecesAt(h("F5"));
+        check(draft.unitsAt(h("F5")).isEmpty() && full.units().size() == 9,
+                "draft: clearPiecesAt leaves the source scenario untouched");
+        ScenarioDraft copy = draft.copy();
+        copy.units().clear();
+        check(!draft.units().isEmpty(), "draft: copy is independent");
+        Path draftFile = java.nio.file.Files.createTempFile("roundshot-draft", ".scenario");
+        try {
+            ScenarioDraft.from(full).save(draftFile);
+            checkEq(full, ScenarioDraft.load(draftFile).toScenarioDef(),
+                    "draft: save/load file round-trip (UTF-8 names)");
+        } finally {
+            java.nio.file.Files.deleteIfExists(draftFile);
+        }
+
+        // Display only: identical legal commands with and without names.
+        String setup = "unit RED EL mp 4 vp 2 nationality REDNAT at F5 %s\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at H5 %s\n";
+        Engine named = new Engine(scenario(setup.formatted(
+                "name=\"Västgöta regemente\"", "name=\"Новгородский полк\"")),
+                charts, new ScriptedDice(3, 3, 3, 3));
+        Engine unnamed = new Engine(scenario(setup.formatted("", "")),
+                charts, new ScriptedDice(3, 3, 3, 3));
+        checkEq(unnamed.legalCommands(), named.legalCommands(),
+                "names: legal commands identical (AI/rules unaffected)");
+        checkEq("Västgöta regemente", named.state().units().get(0).name(),
+                "names: spec name reaches the live unit");
+        checkEq("Västgöta regemente", named.state().copy().units().get(0).name(),
+                "names: deep copy keeps the name");
+
+        // Log, reaction log, tooltip/summary and scenario info carry the name.
+        Class<?> eventText = Class.forName("com.roundshot.desktop.EventText");
+        var event = eventText.getDeclaredMethod("event", GameState.class, GameEvent.class);
+        event.setAccessible(true);
+        var hexSummary = eventText.getDeclaredMethod("hexSummary", GameState.class, Hex.class);
+        hexSummary.setAccessible(true);
+        var unitDetails = eventText.getDeclaredMethod("unitDetails", GameState.class, Unit.class);
+        unitDetails.setAccessible(true);
+        GameState state = named.state();
+        int redId = state.units().get(0).id();
+        int blueId = state.units().get(1).id();
+        check(String.valueOf(event.invoke(null, state,
+                        new GameEvent.UnitMoved(redId, h("F5"), List.of(h("G5")))))
+                        .contains("Västgöta regemente (EL #" + redId),
+                "display: event log names the unit");
+        check(String.valueOf(event.invoke(null, state, new GameEvent.DefenderReaction(
+                        blueId, redId, Reaction.Kind.CLOSE, 4, List.of(), 4,
+                        Reaction.Band.STAND, "stands")))
+                        .contains("Новгородский полк"),
+                "display: reaction log names the defender");
+        check(String.valueOf(hexSummary.invoke(null, state, h("F5")))
+                        .contains("Västgöta regemente"),
+                "display: hex tooltip/summary names the unit");
+        check(String.valueOf(unitDetails.invoke(null, state, state.units().get(0)))
+                        .startsWith("Västgöta regemente"),
+                "display: unit details lead with the name");
+        Class<?> infoText = Class.forName("com.roundshot.desktop.InfoText");
+        var setupSummary = infoText.getDeclaredMethod("setupSummary", ScenarioDef.class);
+        setupSummary.setAccessible(true);
+        check(String.valueOf(setupSummary.invoke(null, state.scenario()))
+                        .contains("Named units: Västgöta regemente (EL at F5)"),
+                "display: scenario info lists named units");
+
+        // Save/load: the save replays scenario + commands, so the name returns.
+        Class<?> controller = Class.forName("com.roundshot.desktop.GameController");
+        var ctor = controller.getDeclaredConstructor(
+                DataLoader.LoadedData.class, ScenarioDef.class, long.class);
+        ctor.setAccessible(true);
+        var save = controller.getDeclaredMethod("save", Path.class);
+        save.setAccessible(true);
+        var load = controller.getDeclaredMethod("load", Path.class);
+        load.setAccessible(true);
+        var stateOf = controller.getDeclaredMethod("state");
+        stateOf.setAccessible(true);
+        var submit = controller.getDeclaredMethod("submit", Command.class);
+        submit.setAccessible(true);
+        DataLoader.LoadedData data = new DataLoader.LoadedData(charts, List.of(state.scenario()));
+        Object original = ctor.newInstance(data, state.scenario(), 42L);
+        submit.invoke(original, new Command.EndTurn());
+        Path saveFile = java.nio.file.Files.createTempFile("roundshot-named-save", ".txt");
+        try {
+            save.invoke(original, saveFile);
+            Object restored = ctor.newInstance(data, state.scenario(), 1L);
+            load.invoke(restored, saveFile);
+            GameState after = (GameState) stateOf.invoke(restored);
+            checkEq("Västgöta regemente", after.units().get(0).name(),
+                    "save/load: unit name survives command replay");
+            checkEq("Новгородский полк", after.units().get(1).name(),
+                    "save/load: enemy unit name survives too");
+        } finally {
+            java.nio.file.Files.deleteIfExists(saveFile);
+        }
     }
 
     /**

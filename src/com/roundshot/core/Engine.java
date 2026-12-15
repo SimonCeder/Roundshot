@@ -823,6 +823,19 @@ public final class Engine {
                 }
             }
         }
+        if (unit != null) {
+            // CAP_COST_AT_MOST caps the (possibly overridden) cost of one
+            // named unit action; several applicable caps take the lowest.
+            // No shipped trait uses it yet: the code is kept, tested, for a
+            // future shock-infantry-style trait defined in data.
+            for (SsrEffect e : ssrEffects(unit.side())) {
+                if (e.def().effectCode().equals("CAP_COST_AT_MOST")
+                        && e.def().param(0).equals(action)
+                        && ssrAppliesTo(e, e.def().param(2), unit)) {
+                    cost = Math.min(cost, e.def().intParam(1));
+                }
+            }
+        }
         if (unit != null && state.capReductionUnitId() != null && state.capReductionUnitId() == unit.id()) {
             cost = Math.max(0, cost - 1);
         }
@@ -2203,8 +2216,8 @@ public final class Engine {
                     }
                 }
                 case "TARGET_DICE_DELTA", "NO_CLEAR_CHARGE_BONUS",
-                     "NO_CLOSE_OR_CHARGE_INTO", "MOVE_CAP_COST", "RETREAT_DESTROYS",
-                     "REACTION_DRM", "AUTO_RETREAT_FROM_INFANTRY_CLOSE",
+                     "NO_CLOSE_OR_CHARGE_INTO", "MOVE_CAP_COST", "CAP_COST_AT_MOST",
+                     "RETREAT_DESTROYS", "REACTION_DRM", "AUTO_RETREAT_FROM_INFANTRY_CLOSE",
                      "UNWIELDY_CHARGE" -> {
                     // Target-side or non-combat effects, handled elsewhere.
                 }
@@ -2236,7 +2249,8 @@ public final class Engine {
                         }
                     }
                     case "DICE_DELTA", "DICE_DRM", "NO_FIRE", "NO_CLOSE_OR_CHARGE_INTO",
-                         "MOVE_CAP_COST", "RETREAT_DESTROYS", "REACTION_DRM",
+                         "MOVE_CAP_COST", "CAP_COST_AT_MOST", "RETREAT_DESTROYS",
+                         "REACTION_DRM",
                          "AUTO_RETREAT_FROM_INFANTRY_CLOSE",
                          "UNWIELDY_CHARGE" -> { /* attacker-side / elsewhere */ }
                     default -> throw new Exceptions.UnknownDataException(

@@ -6,6 +6,7 @@ import com.roundshot.core.HexGrid;
 import com.roundshot.core.Leader;
 import com.roundshot.core.TerrainType;
 import com.roundshot.core.Unit;
+import com.roundshot.core.UnitType;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -18,6 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.function.Function;
 
 /**
  * Board graphics: original clean-room artwork under
@@ -286,12 +288,20 @@ final class GraphicsAssets {
      * connects to neighbouring river/bridge hexes. Null means placeholder.
      */
     TerrainArt terrainArt(GameState state, Hex hex) {
+        return terrainArt(state::terrainAt, state.scenario().facingAt(hex), hex);
+    }
+
+    /**
+     * The same terrain art for a board that is not a game yet (the scenario
+     * editor's draft, which may be invalid and so has no GameState):
+     * terrain by lookup, the hex's entrenchment facing given directly.
+     */
+    TerrainArt terrainArt(Function<Hex, TerrainType> terrainAt, Integer facing, Hex hex) {
         if (!present) return null;
-        TerrainType terrain = state.terrainAt(hex);
-        Integer facing = state.scenario().facingAt(hex);
+        TerrainType terrain = terrainAt.apply(hex);
         switch (terrain) {
             case RIVER -> {
-                List<Integer> dirs = riverNeighbourDirs(state, hex);
+                List<Integer> dirs = riverNeighbourDirs(terrainAt, hex);
                 if (dirs.size() >= 2) {
                     int a = dirs.get(0), b = dirs.get(1);
                     int separation = Math.floorMod(b - a, 6);
@@ -325,7 +335,7 @@ final class GraphicsAssets {
             case BRIDGE -> {
                 BufferedImage img = variant("terrain.BRIDGE", hex);
                 if (img == null) return null;
-                List<Integer> dirs = riverNeighbourDirs(state, hex);
+                List<Integer> dirs = riverNeighbourDirs(terrainAt, hex);
                 return new TerrainArt(img, dirs.isEmpty() ? 0 : rotationTo(0, dirs.get(0)));
             }
             case ENTRENCHMENT -> {
@@ -348,29 +358,38 @@ final class GraphicsAssets {
         return HexGrid.directionBearingDegrees(to) - HexGrid.directionBearingDegrees(from);
     }
 
-    private static List<Integer> riverNeighbourDirs(GameState state, Hex hex) {
+    private static List<Integer> riverNeighbourDirs(
+            Function<Hex, TerrainType> terrainAt, Hex hex) {
         List<Integer> dirs = new ArrayList<>();
         for (int dir = 0; dir < 6; dir++) {
             Hex n = HexGrid.neighborInDirection(hex, dir);
             if (!HexGrid.onBoard(n)) continue;
-            TerrainType t = state.terrainAt(n);
+            TerrainType t = terrainAt.apply(n);
             if (t == TerrainType.RIVER || t == TerrainType.BRIDGE) dirs.add(dir);
         }
         return dirs;
     }
 
     /** Unit image: clean-room icon by type. */
-    BufferedImage counter(Unit unit) {
+    BufferedImage counter(Unit unit) { return counter(unit.type()); }
+
+    /** Unit icon by type alone (editor drafts have specs, not units). */
+    BufferedImage counter(UnitType type) {
         if (!present) return null;
-        return image("unit." + unit.type().code());
+        return image("unit." + type.code());
     }
 
     /** Leader image: clean-room portrait by name, else generic by rating. */
     BufferedImage counter(Leader leader) {
+        return leaderCounter(leader.name(), leader.rating());
+    }
+
+    /** Leader portrait by name/rating alone (editor drafts have specs). */
+    BufferedImage leaderCounter(String name, int rating) {
         if (!present) return null;
-        BufferedImage named = image("leader." + leader.name());
+        BufferedImage named = image("leader." + name);
         if (named != null) return named;
-        return image("leader.generic." + leader.rating());
+        return image("leader.generic." + rating);
     }
 
     /** Baggage wagon icon. */

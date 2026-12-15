@@ -68,6 +68,10 @@ public final class ChartData {
      *   <li>{@code NO_CLOSE_OR_CHARGE_INTO <terrainList>} — such hexes held by this
      *       side cannot be targeted by Close Combat or Charge.</li>
      *   <li>{@code MOVE_CAP_COST <int> <scope>} — Move costs this many CAP instead.</li>
+     *   <li>{@code CAP_COST_AT_MOST <action> <int> <scope>} — that unit
+     *       action (MOVE/FIRE/SKIRMISH/CLOSE/CHARGE) costs at most this many
+     *       CAP, after any MOVE_CAP_COST override and before a declared CAP
+     *       reduction. Kept for future trait data; no shipped trait uses it.</li>
      *   <li>{@code RETREAT_DESTROYS <scope>} — forced Retreat destroys such a unit.</li>
      *   <li>{@code REACTION_DRM <int> <scope> [VS_HORSEMEN]} — defender
      *       reaction DRM (negative gives way more easily), optionally only

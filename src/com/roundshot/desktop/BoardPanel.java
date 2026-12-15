@@ -981,7 +981,7 @@ final class BoardPanel extends JPanel {
     }
 
     /** Thick lines on the three protected entrenchment hexsides. */
-    private void drawEntrenchmentSides(Graphics2D g2, Point2D.Double c, int facing) {
+    static void drawEntrenchmentSides(Graphics2D g2, Point2D.Double c, int facing) {
         g2.setColor(new Color(0x5A4A2A));
         g2.setStroke(new BasicStroke(4f));
         for (int dir = facing - 1; dir <= facing + 1; dir++) {
@@ -996,7 +996,7 @@ final class BoardPanel extends JPanel {
         }
     }
 
-    private void drawTerrainMarks(Graphics2D g2, Shape hexShape, Point2D.Double c,
+    static void drawTerrainMarks(Graphics2D g2, Shape hexShape, Point2D.Double c,
                                   TerrainType terrain, Integer facing) {
         Shape oldClip = g2.getClip();
         g2.clip(hexShape); // intersect, never widen the viewport clip
