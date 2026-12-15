@@ -8,12 +8,16 @@ import com.roundshot.core.Side;
 import java.util.List;
 
 /**
- * The Roundshot AI: win model + plan layer, tactical CAP layer and
- * reaction layer (docs/AI_PLAN.md). {@link AiDifficulty#NORMAL} is greedy
- * 1-activation with the full plan; {@link AiDifficulty#HARD} adds beam
- * expectimax over the CAP sequence and opponent-reply sampling within a
- * 3 s/activation budget. A no-plan variant serves as the permanent
- * ablation baseline in benchmarks.
+ * The Roundshot AI: win model + plan layer and tactical CAP layer
+ * (docs/AI_PLAN.md). {@link AiDifficulty#NORMAL} is greedy 1-activation
+ * with the full plan; the legacy {@link AiDifficulty#HARD} here adds
+ * sampled opponent-reply modelling within a 3 s/activation budget
+ * (SearchAi is the Hard tier the game uses). There is no reaction layer:
+ * defender reactions are an engine rule, so this AI is only ever asked
+ * for its own turn -- activations, its own pending re-aim/advance/
+ * replacement choices, and whether to end with a seize attempt, which
+ * the tactician prices exactly. A no-plan variant serves as the
+ * permanent ablation baseline in benchmarks.
  */
 public final class RoundshotAi implements AiPlayer {
     private final Side side;
@@ -84,13 +88,10 @@ public final class RoundshotAi implements AiPlayer {
         Command choice;
         if (state.pending() != null) {
             int samples = difficulty == AiDifficulty.HARD ? 28 : 9;
-            int option = tactician.chooseReactionOption(state, side, plan,
+            int option = tactician.choosePendingOption(state, side, plan,
                     samples, rng.state() + state.turn() * 131L, 0);
             choice = new Command.ResolveDecision(
                     Math.min(option, legal.size() - 1));
-        } else if (state.phase() == GameState.Phase.SEIZE_INITIATIVE) {
-            choice = tactician.chooseSeize(state, legal, side, plan,
-                    difficulty == AiDifficulty.HARD ? 24 : 9);
         } else if (difficulty == AiDifficulty.HARD && !noPlan) {
             choice = tactician.chooseHard(state, legal, side, plan, budgetMillis);
         } else {

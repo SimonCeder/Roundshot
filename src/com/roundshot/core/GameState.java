@@ -14,14 +14,21 @@ import java.util.Set;
  * simulation, tests). Mutators are package-private: only the engine changes state.
  */
 public final class GameState {
-    public enum Phase { SEIZE_INITIATIVE, ACTIVATION, GAME_OVER }
+    public enum Phase { ACTIVATION, GAME_OVER }
 
     private final ScenarioDef scenario;
     private final ChartData charts;
     private int turn = 1;
     private Phase phase = Phase.ACTIVATION;
     private Side activeSide;
-    /** Order the two sides take their turns this game turn; seize initiative swaps it. */
+    /**
+     * Side holding the initiative: it acts first each game turn. Starts as
+     * the scenario's first side; a successful end-of-turn seize attempt
+     * changes it from the next game turn. During a game turn this is the
+     * holder that turn began with, until a seize at its very end succeeds.
+     */
+    private Side initiativeHolder;
+    /** Order the two sides take their turns this game turn (holder first). */
     private List<Side> turnOrder;
     private int turnOrderIndex = 0;
     private int capAvailable = 0;
@@ -49,6 +56,13 @@ public final class GameState {
         this.scenario = scenario;
         this.charts = charts;
         this.activeSide = scenario.firstSide();
+        this.initiativeHolder = scenario.firstSide();
+        // Removed/unknown traits fail by name at setup, not mid-game.
+        for (ScenarioDef.SsrAssignment a : scenario.ssrAssignments()) {
+            if (charts.ssrEffects(a.name()).isEmpty()) {
+                throw new Exceptions.UnknownDataException("Undefined SSR: " + a.name());
+            }
+        }
         this.turnOrder = List.of(scenario.firstSide(), scenario.otherSide(scenario.firstSide()));
         for (Side s : scenario.sides()) {
             capStored.put(s, 0);
@@ -91,6 +105,7 @@ public final class GameState {
     private GameState copyInternal(boolean includeEventLog) {
         GameState g = new GameState(scenario, charts, true);
         g.turn = turn; g.phase = phase; g.activeSide = activeSide;
+        g.initiativeHolder = initiativeHolder;
         g.turnOrder = turnOrder; g.turnOrderIndex = turnOrderIndex;
         g.capAvailable = capAvailable;
         g.capStored.putAll(capStored); g.baseCapReductions.putAll(baseCapReductions);
@@ -117,6 +132,7 @@ public final class GameState {
     public int turn() { return turn; }
     public Phase phase() { return phase; }
     public Side activeSide() { return activeSide; }
+    public Side initiativeHolder() { return initiativeHolder; }
     public List<Side> turnOrder() { return turnOrder; }
     public int turnOrderIndex() { return turnOrderIndex; }
     public int capAvailable() { return capAvailable; }
@@ -217,6 +233,7 @@ public final class GameState {
     void setTurn(int turn) { this.turn = turn; }
     void setPhase(Phase phase) { this.phase = phase; }
     void setActiveSide(Side side) { activeSide = side; }
+    void setInitiativeHolder(Side side) { initiativeHolder = side; }
     void setTurnOrder(List<Side> order) { turnOrder = List.copyOf(order); }
     void setTurnOrderIndex(int i) { turnOrderIndex = i; }
     void setCapAvailable(int cap) { capAvailable = cap; }

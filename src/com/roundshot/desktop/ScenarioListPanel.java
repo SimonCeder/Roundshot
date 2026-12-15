@@ -453,7 +453,7 @@ final class ScenarioListPanel extends JPanel {
 
         StringBuilder victory = new StringBuilder();
         victory.append(scenario.turns()).append(" turns · ")
-                .append(InfoText.sideName(scenario.firstSide())).append(" moves first\n");
+                .append(InfoText.sideName(scenario.firstSide())).append(" starts with the initiative\n");
         victory.append(EventText.victoryText(initial).replace("\n", " ").replace('_', ' '));
         victory.append("\nSpecial rules: ")
                 .append(EventText.ssrText(initial).replace("\n", " · ").replace('_', ' '));
@@ -476,7 +476,7 @@ final class ScenarioListPanel extends JPanel {
             // CAP, including a scheduled change (a side rising 0 -> 2).
             sb.append("Base CAP <b>")
                     .append(scenario.baseCap().getOrDefault(side, 0)).append("</b>");
-            if (side.equals(scenario.firstSide())) sb.append(" · moves first");
+            if (side.equals(scenario.firstSide())) sb.append(" · starts with the initiative");
             for (ScenarioDef.CapSchedule entry : scenario.capSchedule()) {
                 if (entry.side().equals(side)) {
                     sb.append(" · CAP ").append(entry.baseCap())

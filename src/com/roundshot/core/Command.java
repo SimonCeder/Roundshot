@@ -9,10 +9,6 @@ import java.util.List;
  * excluding the starting hex.
  */
 public sealed interface Command {
-    /** Player B tries to seize the initiative (costs 1 stored CAP). Only in the seize phase. */
-    record AttemptSeizeInitiative() implements Command {}
-    record DeclineSeizeInitiative() implements Command {}
-
     record MoveUnit(int unitId, List<Hex> path) implements Command {
         public MoveUnit { path = List.copyOf(path); }
     }
@@ -48,7 +44,16 @@ public sealed interface Command {
      * PROVISIONAL interpretation of the exact mechanics; verify against rulebook.
      */
     record UseCapReduction(int unitId) implements Command {}
-    record EndTurn() implements Command {}
+    /**
+     * Ends the active side's turn. With {@code attemptSeize}, the ending side
+     * also spends 1 of its remaining current CAP (before any CAP storage) to
+     * try to seize the initiative for the next game turn; legal only when
+     * Engine.canAttemptSeize() (the other side held the initiative this game
+     * turn, CAP left, attempts left). Plain {@code new EndTurn()} never seizes.
+     */
+    record EndTurn(boolean attemptSeize) implements Command {
+        public EndTurn() { this(false); }
+    }
     /** Answer to the current PendingDecision; optionIndex indexes its legalOptions(). */
     record ResolveDecision(int optionIndex) implements Command {}
 }

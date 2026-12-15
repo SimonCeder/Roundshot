@@ -24,7 +24,8 @@ public record AiWeights(
         double lambdaBase,    // CAP shadow price before pace scaling
         double riskAversion,  // variance penalty when ahead / defending
         double desperation,   // variance seeking when behind (play to win)
-        double replyBlend) {  // Hard: weight on opponent-reply score vs greedy
+        double replyBlend,    // Hard: weight on opponent-reply score vs greedy
+        double initiative) {  // value of acting first next turn (seize pricing)
 
     public static AiWeights defaults() {
         return new AiWeights(
@@ -39,14 +40,15 @@ public record AiWeights(
                 0.055, // lambdaBase: one CAP is worth ~0.055 VP at the margin (screened: 0.12 is a cliff, 0.03 too cheap)
                 0.12,  // riskAversion
                 0.55,  // desperation
-                0.50); // replyBlend (centred pooled reply estimator; screened 0.30/0.50/0.70)
+                0.50,  // replyBlend (centred pooled reply estimator; screened 0.30/0.50/0.70)
+                1.00); // initiative (scales InitiativePricing; unvalidated, no tuning run yet)
     }
 
     /** Field names in declaration order, for tuning tools and docs. */
     public static final String[] KEYS = {
             "pace", "material", "leader", "position", "cohesion", "cap",
             "objective", "threat", "lambdaBase", "riskAversion", "desperation",
-            "replyBlend"};
+            "replyBlend", "initiative"};
 
     public Map<String, Double> asMap() {
         Map<String, Double> m = new LinkedHashMap<>();
@@ -55,6 +57,7 @@ public record AiWeights(
         m.put("objective", objective); m.put("threat", threat);
         m.put("lambdaBase", lambdaBase); m.put("riskAversion", riskAversion);
         m.put("desperation", desperation); m.put("replyBlend", replyBlend);
+        m.put("initiative", initiative);
         return m;
     }
 
@@ -70,7 +73,7 @@ public record AiWeights(
         return new AiWeights(m.get("pace"), m.get("material"), m.get("leader"),
                 m.get("position"), m.get("cohesion"), m.get("cap"), m.get("objective"),
                 m.get("threat"), m.get("lambdaBase"), m.get("riskAversion"),
-                m.get("desperation"), m.get("replyBlend"));
+                m.get("desperation"), m.get("replyBlend"), m.get("initiative"));
     }
 
     /** Loads {@code key=value} lines ({@code #} comments) over the defaults. */

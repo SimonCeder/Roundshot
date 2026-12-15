@@ -390,9 +390,9 @@ final class Animation {
     /**
      * carryOver holds graphical positions from the previous script
      * when a pending decision split one action across submissions
-     * (close combat -> retreat choice -> advance choice): the
-     * attacker stays at the lunge border through the defender's
-     * retreat script and advances from there, instead of gliding
+     * (for example fire -> the active side's advance choice): the
+     * attacker stays where it was drawn and continues from there,
+     * instead of gliding
      * back to its hex centre between submissions.
      */
     static Script build(Command command, List<GameEvent> events,
@@ -650,7 +650,7 @@ final class Animation {
         for (var list : morale) moraleCopy.add(List.copyOf(list));
         // Carry-over candidates: pieces left drawn away from their
         // final counter (attacker at the lunge border while a
-        // retreat/advance decision is pending).
+        // of the active side's own decisions is pending).
         Map<String, Placed> endPositions = new HashMap<>();
         for (var entry : graphical.entrySet()) {
             Placed fin = finalPlaced.get(entry.getKey());

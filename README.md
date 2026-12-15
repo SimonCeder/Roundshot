@@ -3,9 +3,10 @@
 An unofficial, fan-made hex-and-counter wargame engine for early-modern
 battles (roughly 1680–1720), written in Java (JDK 17+, no external
 dependencies) with a Swing/Java2D desktop UI. Primarily human vs AI (Normal and Hard);
-hotseat two-player and AI-vs-AI spectator mode also exist. The design
-target is an AI turn that runs without player input (reaction
-bookkeeping automated); that policy layer is a planned follow-up.
+hotseat two-player and AI-vs-AI spectator mode also exist. A side plays
+its whole turn with no input from the opponent: defender reactions,
+retreats, ambush and the rest of the bookkeeping are engine rules, the
+same for human and AI.
 
 Roundshot is inspired by early-modern hex wargames of the horse-and-musket
 era. It is **not affiliated with, endorsed by, or derived from the artwork
@@ -44,15 +45,31 @@ the AI (`com.roundshot.ai`) imports no UI code.
 ## How it plays
 
 Command points (CAP) drive every action — move, fire, skirmish, close
-combat, charge, rally — with reactions (defensive fire, withdraw, ambush)
-as explicit pending decisions. Exact combat previews show dice, modifiers
-and hit probabilities before you confirm. Animations, sound effects,
-counters/miniatures board styles, save/load by seed + command replay, and
-undo are built in. The core rules are roughly mid-18th-century; there are
-no per-game rule toggles and no engine knowledge of countries or dates —
+combat, charge, rally. Nobody chooses a defender reaction: a reacting
+unit rolls D6 plus named modifiers for relative weight, doctrine,
+terrain, leaders and scenario traits, and gives way, stands or is firm.
+Light troops and horsemen that give way withdraw before combat where
+they can, formed infantry is shaken, a firm horseman may countercharge,
+and artillery stands in close combat but is shaken by a charge. Retreat
+hexes, displacement chains, hit ties, leader placement and ambush are
+automatic too, so the only decisions mid-action are the active side's
+own: re-aiming fire, advancing after range-1 fire, and replacing its
+Army Commander. Exact combat previews show the reaction odds before CAP
+is spent, and the log shows every die and modifier.
+
+Initiative is dynamic. The holder, marked with a purple star in the
+scoreboard, acts first; when the second side can seize it, the End Turn
+button says "Seize Initiative Possible" and offers the attempt (1 CAP
+remaining that turn, before storage, attempts limited by the Army
+Commander's rating), a plain end of turn, or playing on. Animations,
+sound effects, counters/miniatures board styles, save/load by seed +
+command replay (format 2; older saves are refused by name), and undo are
+built in. The core rules are roughly mid-18th-century; there are no
+per-game rule toggles and no engine knowledge of countries or dates —
 era and army flavour (pikes, matchlocks, rigid artillery, volley fire,
-shock doctrines) is scenario traits assigned in scenario data. One battle
-table, for regular battles of roughly 30,000-100,000 men total.
+elusive horse) is scenario traits assigned in scenario data, 15 in the
+current catalogue. One battle table, for regular battles of roughly
+30,000-100,000 men total.
 
 The AI derives how to win from each scenario's victory data (win model),
 plans around a CAP shadow price, and evaluates candidate actions by Monte
@@ -60,8 +77,8 @@ Carlo simulation through the real engine. **Hard** is the search-tier AI:
 it evaluates a wider candidate set with deterministic sample budgets,
 re-ranks the top finalists on an independent sample batch, blends in an
 end-of-own-turn continuation value for the top candidates, folds free
-CAP-reduction declarations into eligible unit actions, and resolves every
-pending reaction to completion inside each simulation. Its work tiers
+CAP-reduction declarations into eligible unit actions, and resolves each
+action, automatic reactions included, to completion inside each simulation. Its work tiers
 depend only on the budget value, not wall-clock time, so an AI seed
 reproduces the same decisions against a deterministic opponent. The
 previous Hard is kept for A/B benchmarking as `oldhard` (the harness calls

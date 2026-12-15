@@ -178,8 +178,8 @@ final class GameController {
     private Animation.Speed animationSpeed = Animation.Speed.NORMAL;
     private final Animation.Player animationPlayer = new Animation.Player();
     /** Graphical positions carried across a pending-decision split
-     *  (attacker held at the lunge border while retreat/advance is
-     *  decided in later submissions). */
+     *  (for example an attacker held at a lunge border while its own
+     *  advance choice is decided in a later submission). */
     private java.util.Map<String, Animation.Placed> animationCarry = java.util.Map.of();
     /** False only while replaying a save (its history already contains
      *  the auto-resolved ResolveDecision commands). */
@@ -661,16 +661,58 @@ final class GameController {
         return true;
     }
 
-    SubmitResult endTurn() {
-        return isAiDeciding() ? aiGuard() : submit(new Command.EndTurn());
-    }
-    SubmitResult attemptSeize() {
+    SubmitResult endTurn() { return endTurn(false); }
+
+    /**
+     * Ends the human side's turn, optionally spending 1 of its remaining
+     * current CAP on a seize attempt first. There is no separate seize
+     * phase or opponent answer: both are the one engine command the
+     * player picks between when the End Turn button is marked
+     * "Seize Initiative Possible".
+     */
+    SubmitResult endTurn(boolean attemptSeize) {
         return isAiDeciding() ? aiGuard()
-                : submit(new Command.AttemptSeizeInitiative());
+                : submit(new Command.EndTurn(attemptSeize));
     }
-    SubmitResult declineSeize() {
-        return isAiDeciding() ? aiGuard()
-                : submit(new Command.DeclineSeizeInitiative());
+
+    /** Everything the end-turn choice dialog shows, from the engine. */
+    record SeizeInfo(Side challenger, Side holder,
+                     String challengerCommander, int challengerRating,
+                     String holderCommander, int holderRating,
+                     int capAvailable, int attemptsUsed, int attemptsLimit,
+                     double successProbability) {
+        int attemptsLeft() { return attemptsLimit - attemptsUsed; }
+    }
+
+    /** Engine eligibility for a seize attempt by the active side now. */
+    boolean canAttemptSeize() { return engine.canAttemptSeize(); }
+
+    /**
+     * True exactly while a human active side meets every seize criterion.
+     * Recomputed on every refresh, so the End Turn marking appears and
+     * disappears live as CAP is spent (spending the last CAP removes it;
+     * undoing that action brings it back).
+     */
+    boolean seizePossibleForHuman() {
+        return !isAiDeciding() && canAttemptSeize();
+    }
+
+    String seizeIneligibilityReason() { return engine.seizeIneligibilityReason(); }
+
+    /** Seize dialog data, or null when no attempt is legal now. */
+    SeizeInfo seizeInfo() {
+        if (!canAttemptSeize()) return null;
+        GameState state = state();
+        Side challenger = state.activeSide();
+        Side holder = state.initiativeHolder();
+        Leader challengerAc = state.armyCommander(challenger);
+        Leader holderAc = state.armyCommander(holder);
+        return new SeizeInfo(challenger, holder,
+                challengerAc.name().replace('_', ' '), challengerAc.rating(),
+                holderAc == null ? null : holderAc.name().replace('_', ' '),
+                holderAc == null ? 0 : holderAc.rating(),
+                state.capAvailable(), state.seizeAttemptsUsed(challenger),
+                challengerAc.rating(), engine.seizeSuccessProbability());
     }
     SubmitResult resolveDecision(int optionIndex) {
         return isAiDeciding() ? aiGuard()
@@ -712,10 +754,6 @@ final class GameController {
 
     boolean canEndTurn() {
         return legalCommands().stream().anyMatch(c -> c instanceof Command.EndTurn);
-    }
-
-    boolean seizeOffered() {
-        return state().phase() == GameState.Phase.SEIZE_INITIATIVE && state().pending() == null;
     }
 
     /** Legal actions for the currently selected unit/leader (cached per state version). */
@@ -1382,11 +1420,6 @@ final class GameController {
         if (state.pending() != null) {
             return EventText.decisionPrompt(state, state.pending());
         }
-        if (seizeOffered()) {
-            return state.activeSide() + " may seize the initiative: pay 1 stored CAP and roll"
-                    + " die + Army Commander rating against the first side's roll (tie keeps the"
-                    + " normal order). Attempt or decline?";
-        }
         if (armed != null) {
             StringBuilder sb = new StringBuilder();
             sb.append("Confirm: ").append(armed.label()).append('.');
@@ -1497,8 +1530,8 @@ final class GameController {
             return EventText.combatPreview(engine, charger,
                     CombatKind.CHARGE, chargeFrom, ch.targetHex(), "CHARGE")
                     + "\nCharge path: " + EventText.pathLabel(ch.path())
-                    + ". Defenders may react (withdraw / counter-charge / defensive fire)"
-                    + " before the charge dice are rolled.";
+                    + ". The approach may trigger an automatic ambush; the reaction"
+                    + " odds above assume the board is unchanged at contact.";
         }
         if (c instanceof Command.Skirmish s) {
             Unit attacker = state.unitById(s.unitId());
@@ -1510,7 +1543,9 @@ final class GameController {
                     : "Skirmish target out of fire range from the firing hex.";
             return preview + "\nSkirmish: " + (s.fireFirst()
                     ? "fire first, then move " + EventText.pathLabel(s.path()) + "."
-                    : "move " + EventText.pathLabel(s.path()) + " first, then fire.");
+                    : "move " + EventText.pathLabel(s.path()) + " first, then fire."
+                            + " The move may trigger an automatic ambush; the odds"
+                            + " above assume the board is unchanged when firing.");
         }
         if (c instanceof Command.MoveUnit m) {
             Unit unit = state.unitById(m.unitId());
@@ -1558,6 +1593,7 @@ final class GameController {
         StringBuilder sb = new StringBuilder();
         sb.append("# Roundshot save: scenario + seed + command replay.\n");
         sb.append("# Loading replays every command through the engine; dice are deterministic from the seed.\n");
+        sb.append("format 2\n"); // no-input reactions + dynamic initiative
         sb.append("scenario ").append(scenario.name()).append('\n');
         sb.append("seed ").append(seed).append('\n');
         for (int i = 0; i < 2; i++) {
@@ -1586,10 +1622,20 @@ final class GameController {
         boolean loadHistoricalPlan = true;
         String[] loadPhaseStates = new String[2];
         List<Command> commands = new ArrayList<>();
+        // Old saves replayed opponent reaction decisions and round-start
+        // seize commands that no longer exist; refuse them by name rather
+        // than failing halfway through a replay.
+        if (lines.stream().noneMatch(l -> l.strip().equals("format 2"))) {
+            throw new IOException("Save file predates the no-input turn (automatic "
+                    + "reactions, dynamic initiative) and cannot be replayed; "
+                    + "start a new game.");
+        }
         for (String raw : lines) {
             String line = raw.strip();
             if (line.isEmpty() || line.startsWith("#")) continue;
-            if (line.startsWith("scenario ")) {
+            if (line.equals("format 2")) {
+                // checked above
+            } else if (line.startsWith("scenario ")) {
                 scenarioName = line.substring("scenario ".length()).strip();
             } else if (line.startsWith("seed ")) {
                 try {
@@ -1724,9 +1770,7 @@ final class GameController {
     }
 
     static String encodeCommand(Command c) {
-        if (c instanceof Command.AttemptSeizeInitiative) return "ATTEMPT_SEIZE";
-        if (c instanceof Command.DeclineSeizeInitiative) return "DECLINE_SEIZE";
-        if (c instanceof Command.EndTurn) return "END_TURN";
+        if (c instanceof Command.EndTurn e) return e.attemptSeize() ? "END_TURN seize" : "END_TURN";
         if (c instanceof Command.ResolveDecision r) return "RESOLVE " + r.optionIndex();
         if (c instanceof Command.MoveUnit m) return "MOVE " + m.unitId() + " " + encodePath(m.path());
         if (c instanceof Command.EscapeUnit esc) return "ESCAPE " + esc.unitId();
@@ -1752,9 +1796,7 @@ final class GameController {
         String[] parts = text.split("\\s+");
         try {
             return switch (parts[0]) {
-                case "ATTEMPT_SEIZE" -> new Command.AttemptSeizeInitiative();
-                case "DECLINE_SEIZE" -> new Command.DeclineSeizeInitiative();
-                case "END_TURN" -> new Command.EndTurn();
+                case "END_TURN" -> new Command.EndTurn(parts.length > 1 && parts[1].equals("seize"));
                 case "RESOLVE" -> new Command.ResolveDecision(Integer.parseInt(parts[1]));
                 case "MOVE" -> new Command.MoveUnit(Integer.parseInt(parts[1]), decodePath(parts[2]));
                 case "ESCAPE" -> new Command.EscapeUnit(Integer.parseInt(parts[1]));

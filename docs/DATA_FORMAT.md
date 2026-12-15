@@ -44,7 +44,7 @@ background <free text paragraph...>
 - `scenario` — display name, underscores for spaces. Exactly once, required.
 - There is no chart selection: one battle table, for regular battles of roughly 30,000-100,000 men total. An old `chart BATTLES` line is accepted and ignored; `chart SMALL`/`chart GRAND` are rejected with a clear error (those scenarios were balanced on removed tables). The old unit code `MI` is accepted as an alias for `GR` (Green).
 - `turns` — Game Turn limit. Exactly once, required. (All 20 catalogued scenarios have a turn limit; no `turns none` form exists — do not invent one without a format revision.)
-- `first` — the side that is Player A (acts first each Game Turn, subject to Seize Initiative). Exactly once, required. `<SIDE>` must match a `side` directive (§2.2).
+- `first` — the side that starts with the initiative, so it acts first in the first Game Turn. Initiative is dynamic after that: the second side may end its turn with a seize attempt (RULES_SPEC §11), and success changes who acts first from the next Game Turn. Exactly once, required. `<SIDE>` must match a `side` directive (§2.2).
 - `provisional` — `true` = incomplete/unverified data; validator warns but accepts. `false` (or absent) = setup verified against the scenario book. At most once.
 - `date` — battle date, ISO `yyyy-MM-dd`. Display metadata and the chronological sort key for the scenario list; no rules effect. At most once; absent = validator warns and the scenario sorts after dated ones. (the example/the example use the New Style dates 19 Jul 1702 / 13 Feb 1706 in the approved clean-room texts, where the scenario-book transcription comments give the Old Style 9 Jul / 2 Feb.)
 - `subtitle` — clean-room descriptive subtitle, free text to end of line (the one exception to "no quoted strings": the rest of the line is taken verbatim, single-spaced; `#` still starts a comment, so subtitles must not contain `#`). Display only. At most once; absent = validator warns.
@@ -69,7 +69,7 @@ cap-schedule <SIDE> fromTurn <int> baseCap <int>
   side RUSSIA baseCap 0
   cap-schedule RUSSIA fromTurn 4 baseCap 2
   ```
-  AC CAP storage and Seize Initiative are unaffected except through the resulting CAP pool.
+  AC CAP storage is unaffected; a seize attempt needs 1 CAP remaining in the resulting pool.
 
 ### 2.3 Terrain and VP hexes
 
@@ -87,7 +87,7 @@ vphex-group <SIDE> terrain <TERRAIN_TYPE> per <int> vp <number>
 - `terrain` — place a terrain tile on a hex. Hexes with no `terrain` line are Clear. At most one `terrain` line per hex. `<TERRAIN_TYPE>` must be defined in `data/charts/terrain.txt` (§3.1); unknown types are errors. Final terrain list: `CLEAR HILL WOODS SWAMP RIVER BRIDGE ENTRENCHMENT TOWN FORT`.
 - `facing <0-5>` — **required for Entrenchment, forbidden otherwise** (both are parse errors). Entrenchment effects apply only across its three works hexsides; `facing` is the **centre direction** of those three sides (`facing-1`, `facing`, `facing+1` mod 6). Direction numbering follows the axial neighbour order on the pointy-top board: **0=E, 1=NE, 2=NW, 3=W, 4=SW, 5=SE** (there is no due-north hexside; the north vertex lies between NE and NW). The entrenchment tile art carries its works on the three left (west) hexsides (`facing 3` unrotated); the UI rotates the art and draws the protected sides for other facings. Gated effects: Combat In, Combat Out, Morale Bonus, and stop-movement on entry (only when entering across the works). Stacking limit and LOS behaviour are intrinsic (entrenchment never blocks LOS). For non-adjacent combat the centre-to-centre bearing decides which side the line crosses; a line exactly along a vertex counts for both neighbouring sides. The combat preview/log names a withheld modifier (e.g. "unprotected hexside") instead of silently dropping it.
 - `hill-effects hill-to-hill|always` — optional, at most once (duplicate/unknown value is an error). Default `hill-to-hill`: Hill Combat In/Out and Morale Bonus apply only when the counterpart hex is also Hill, per the rulebook's "unless the scenario specifies otherwise". `always` is that scenario override. Stacking, stop-movement and LOS blocking by hills are intrinsic and never gated.
-- `impassable <TERRAIN_TYPE>` — scenario rule (e.g. `impassable RIVER`: units may enter the hex but not cross it). Multiple terrain types may be listed, one line each; duplicates and unknown types are errors. Semantics as implemented: a piece may **enter** impassable terrain and **move along** a chain of it, but may only **leave** to the entry side — the exact entry hex or a hex adjacent to it (same bank). The entry hex is remembered while moving along the chain, so moving along cannot leak to the far side. A piece that **starts** the scenario in impassable terrain has no entry side; its first exit is unrestricted. Applies to units and leaders, voluntary and forced movement alike (Move, Skirmish, Charge path, Retreat/Withdraw/displacement destinations, Advance, leader movement and free-withdraw); a mandatory advance that would cross is withheld and logged (`AdvanceBlocked`). Lone-leader placement is not movement through hexes and is exempt. LOS and combat modifiers are unchanged. A baggage train (§2.8) obeys this rule in addition to its core Swamp/River restriction.
+- `impassable <TERRAIN_TYPE>` — scenario rule (e.g. `impassable RIVER`: units may enter the hex but not cross it). Multiple terrain types may be listed, one line each; duplicates and unknown types are errors. Semantics as implemented: a piece may **enter** impassable terrain and **move along** a chain of it, but may only **leave** to the entry side — the exact entry hex or a hex adjacent to it (same bank). The entry hex is remembered while moving along the chain, so moving along cannot leak to the far side. A piece that **starts** the scenario in impassable terrain has no entry side; its first exit is unrestricted. Applies to units and leaders, voluntary and forced movement alike (Move, Skirmish, Charge path, Retreat/Withdraw/displacement destinations, Advance, leader movement and a leader following a withdrawing unit); a mandatory advance that would cross is withheld and logged (`AdvanceBlocked`). Lone-leader placement is not movement through hexes and is exempt. LOS and combat modifiers are unchanged. A baggage train (§2.8) obeys this rule in addition to its core Swamp/River restriction.
 - `vphex` — occupying this hex grants `<vpValue>` conditional VP while held (usually `1`). At most one per hex. A baggage train (§2.8) is a different mechanism: a movable entity whose VP is scored permanently on capture, not a held-hex marker.
 - `terrain-effects` — scenario override of the chart `stop` and/or `blocksLos` values for **one terrain type** in this scenario (the example: `terrain-effects SWAMP stop false blocksLos false`, "Swamp hexes do not effect movement, cavalry charges, or block line of sight. They retain all other effects."). At least one of `stop`/`blocksLos` is required; any other key is an error (Combat In/Out, morale bonus and stacking can never be overridden this way and are retained, as are terrain-type-keyed rules such as the baggage Swamp/River ban, ambush qualifying terrain and SSR FROM_TERRAIN). A duplicate directive for the same terrain type is an error; overriding a terrain type no hex has warns. With `stop false`, ordinary movement, leader movement and charge paths may pass through the terrain; with `blocksLos false` it does not block LOS (units in the hex still block). Entrenchment hexside gating still applies on top of an overridden `stop true`.
 - `fortified-city <HEX>` — **this hex alone** is a Fortified City, whoever occupies it (e.g. `fortified-city B7`; Town hexes do **not** count). Attacks on units in the hex roll 2 fewer dice and it cannot be targeted by Close Combat or Charge (Ambush included), exactly as the `FORTIFIED_CITY` SSR does for Town/Fort hexes held by an assigned side. The two forms do not stack: if an SSR assignment already gives the -2 for that hex, the hex property does not add a second -2. Any hex may be named (the terrain type is not restricted); a duplicate hex is an error. Almansa/the example keep the both-sides `ssr ... FORTIFIED_CITY` form, where every Town/Fort hex counts for whoever holds it.
@@ -115,13 +115,8 @@ ssr-inactive <SIDE> <SSR_NAME> [types=<CODE,CODE,...>] [nationality=<NAT>] [terr
   ```
   ssr SAXONS INFANTRY_WITH_PIKES nationality=RUSSIA
   ```
-  The check applies wherever the assignment is evaluated against a unit: attacker-side effects (dice/DRM, Move cost, retreat-destroys) test the acting unit, and target-side effects (`TARGET_DICE_DELTA`, `NO_CLEAR_CHARGE_BONUS`, `NO_CLOSE_OR_CHARGE_INTO`; `NO_FLANK_DIE` likewise once a flank die exists) test the occupying/defending units. Without `nationality=`, the assignment covers every nationality of the side. A stray `nationality=` (not following an SSR name on the same line) or a duplicate `types=`/`nationality=` for one assignment is an error. If the named nationality matches no unit of the side, the validator warns (the SSR would never apply).
-- **`terrains=` scope (implemented):** a `terrains=<TYPE,TYPE,...>` token immediately after an SSR name **replaces the terrain list** of the definition's `FROM_TERRAIN=`/`TARGET_TERRAIN=` condition for that assignment only, composing with `types=`/`nationality=`. Example from the example, where Hussars have Rough Terrain Mastery "for swamp and woods" but the definition also lists Town:
-  ```
-  ssr SWEDEN ROUGH_TERRAIN_MASTERY types=HU terrains=WOODS,SWAMP
-  ssr RUSSIA ROUGH_TERRAIN_MASTERY types=HU terrains=WOODS,SWAMP
-  ```
-  Without `terrains=`, the definition's own terrain list applies (the example's unscoped Rough Terrain Mastery keeps Woods/Swamp/Town). A stray or duplicate `terrains=`, or an unknown terrain type, is an error; `terrains=` on an SSR whose definition has no terrain condition warns (it would never apply).
+  The check applies wherever the assignment is evaluated against a unit: attacker-side effects (dice/DRM, Move cost, retreat-destroys) test the acting unit, and target-side and defender effects (`TARGET_DICE_DELTA`, `NO_CLEAR_CHARGE_BONUS`, `NO_CLOSE_OR_CHARGE_INTO`, `REACTION_DRM`, automatic retreat) test the occupying/defending units. Without `nationality=`, the assignment covers every nationality of the side. A stray `nationality=` (not following an SSR name on the same line) or a duplicate `types=`/`nationality=` for one assignment is an error. If the named nationality matches no unit of the side, the validator warns (the SSR would never apply).
+- **`terrains=` scope (implemented):** a `terrains=<TYPE,TYPE,...>` token immediately after an SSR name **replaces the terrain list** of the definition's `FROM_TERRAIN=`/`TARGET_TERRAIN=` condition for that assignment only, composing with `types=`/`nationality=`. Without `terrains=`, the definition's own terrain list applies. No shipped trait needs the override; it exists so a scenario can narrow a terrain-conditioned definition it adds or reuses. A stray or duplicate `terrains=`, or an unknown terrain type, is an error; `terrains=` on an SSR whose definition has no terrain condition warns (it would never apply).
 - Every `<SSR_NAME>` must be defined in `data/charts/ssr.txt` (§3.4); unknown names are errors. Listing the same SSR as both active and inactive for one side is an error.
 
 ### 2.5 Immobility, ambush-achieved, ignore-entrenchment (scenario special rules)
@@ -138,12 +133,12 @@ ignore-entrenchment <SIDE> [nationality=<NAT>] [types=<CODE,CODE,...>]
   immobile COALITION GR throughTurn 2
   ```
 - `<SIDE>` must be declared; `throughTurn` must be ≥ 1. Multiple `immobile` lines accumulate.
-- `ambush-achieved` — through Game Turn `<int>` inclusive, matching units of the side are **eligible ambushers** (even types that normally cannot ambush, e.g. Green infantry) and their ambush **attempts automatically succeed**: no D6 is rolled, so there are no failure or ambusher-loses-1-MP outcomes. Qualifying terrain (Woods/Hill/Swamp), adjacency to the mover, the once-per-unit-per-turn limit, and the attempt/decline choice otherwise apply as normal. Omitting `types=` covers every type of the side. Example (the example, ambush achieved by one side's Green infantry and Skirmishers on turn 1):
+- `ambush-achieved` — through Game Turn `<int>` inclusive, matching units of the side are **eligible ambushers** (even types that normally cannot ambush, e.g. Green infantry) and their ambush **attempts automatically succeed**: no D6 is rolled, so there are no failure or ambusher-loses-1-MP outcomes. Qualifying terrain (Woods/Hill/Swamp), adjacency to the mover and the once-per-ambusher-per-side-turn limit otherwise apply as normal. Ambush is always automatic (RULES_SPEC §10.1): a qualified ambusher attempts it with no player choice, with or without this directive. Omitting `types=` covers every type of the side. Example (the example, ambush achieved by one side's Green infantry and Skirmishers on turn 1):
   ```
   ambush-achieved SWEDISH_ALLIES types=GR,SK throughTurn 1
   ```
   `throughTurn < 1`, unknown type codes, a missing `throughTurn`, and an undeclared side are errors; a scope matching no unit of the side warns.
-- `ignore-entrenchment` — matching units **ignore Entrenchment effects for themselves** (the example: `ignore-entrenchment COALITION nationality=POLAND types=CV`, "Polish Cavalry ignore the effects of entrenchments"). Precisely: attacking into an Entrenchment, its Combat In is withheld; firing/combating out of one, its Combat Out is withheld; defending in one, the Combat In benefit and the morale bonus are forgone (Combat In is withheld only when **every** occupant ignores Entrenchment — a mixed stack keeps the benefit); entering one does not stop their movement, and charge paths may pass through it. The **defender's own morale bonus** against such a unit's attack is retained: that bonus is the defender's effect, not the attacker's. Withheld modifiers are named in combat previews/logs ("ENTRENCHMENT, ignored"), not silently dropped. Omitting `nationality=`/`types=` widens the scope (bare `ignore-entrenchment <SIDE>` covers the whole side); duplicate scope tokens, unknown type codes and an undeclared side are errors; a scope matching no unit, or a scenario with no Entrenchment hex, warns.
+- `ignore-entrenchment` — matching units **ignore Entrenchment effects for themselves** (the example: `ignore-entrenchment COALITION nationality=POLAND types=CV`, "Polish Cavalry ignore the effects of entrenchments"). Precisely: attacking into an Entrenchment, its Combat In is withheld; firing/combating out of one, its Combat Out is withheld; defending in one, the Combat In benefit and the morale bonus are forgone (Combat In is withheld only when **every** occupant ignores Entrenchment — a mixed stack keeps the benefit); entering one does not stop their movement, and charge paths may pass through it. The **defender's own morale bonus and +2 reaction DRM** against such a unit's attack are retained: those are the defender's effects, not the attacker's. A defending unit that itself ignores Entrenchment gets no reaction DRM from the works. Withheld modifiers are named in combat previews/logs ("ENTRENCHMENT, ignored"), not silently dropped. Omitting `nationality=`/`types=` widens the scope (bare `ignore-entrenchment <SIDE>` covers the whole side); duplicate scope tokens, unknown type codes and an undeclared side are errors; a scope matching no unit, or a scenario with no Entrenchment hex, warns.
 
 ### 2.6 Leaders
 
@@ -156,14 +151,14 @@ leader <SIDE> <Name> rating <int> subordinateRating <int> role <ARMY_COMMANDER|S
 - `role` is the starting role. Exactly one `ARMY_COMMANDER` per side; validation error otherwise.
 - `nationality <NAT>` — upper-case identifier (`SWEDEN`, `POLAND`, `FRANCE`, …). Nationality is distinct from side: a side may contain several nationalities, and leader benefits are nationality-scoped (RULES_SPEC §11.1). Kalisz uses `SWEDEN`/`COALITION`, matching units to leaders for the morale bonus. Counter-colour mapping beyond Rebel=BK / Britain-Royalist=RD is not yet established (RULES_QUESTIONS §G11) and is not encoded in scenario data.
 - `charismatic` — white star on the counter; Rally costs 0 CAP. Kalisz: Mardefelt and Menshikov are Charismatic; Sapieha/Wade/Warke are not.
-- `foreignLeaderExempt` (optional, default `false`) — the scenario exempts this leader from the foreign-leaders rule (the example: "Augustus II ignores the foreign leaders rule", a Polish leader commanding Saxon units). An exempt leader confers benefits regardless of unit nationality: concretely the morale-check leader bonus and Army-Commander-replacement candidate counting (an exempt candidate counts all of the side's units). Rally, CAP reduction, CAP storage and Seize Initiative have no nationality gate in the engine, so the exemption does not change them. Unknown keys on a `leader` line are errors, so a misspelt optional key cannot be silently dropped.
+- `foreignLeaderExempt` (optional, default `false`) — the scenario exempts this leader from the foreign-leaders rule (the example: "Augustus II ignores the foreign leaders rule", a Polish leader commanding Saxon units). An exempt leader confers benefits regardless of unit nationality: concretely the morale-check and defender-reaction leader bonuses and Army-Commander-replacement candidate counting (an exempt candidate counts all of the side's units). Rally, CAP reduction, CAP storage and Seize Initiative have no nationality gate in the engine, so the exemption does not change them. Unknown keys on a `leader` line are errors, so a misspelt optional key cannot be silently dropped.
 - `at <HEX>` — starting hex (must exist: no M2/M4/M6/M8). Leaders stack without limit, so no stacking validation applies to them.
 
 ```
 leader-move-limit <LeaderName> <int>
 ```
 
-- The named leader's **Leader Move action** path is at most `<int>` hexes (the example: `leader-move-limit Charles_XII 1`, "Charles XII may only move 1 hex per turn"), capped by the general leader allowance of 4. **Forced movement is exempt**: lone-leader placement and free withdraw with a withdrawing unit are not Leader Move actions and are not limited. A negative limit, a duplicate directive for one leader, and naming an unknown leader are errors; a limit above 4 warns (it would never bind). `legalCommands` enumerates only paths within the limit.
+- The named leader's **Leader Move action** path is at most `<int>` hexes (the example: `leader-move-limit Charles_XII 1`, "Charles XII may only move 1 hex per turn"), capped by the general leader allowance of 4. **Forced movement is exempt**: lone-leader placement and following a withdrawing unit are not Leader Move actions and are not limited. A negative limit, a duplicate directive for one leader, and naming an unknown leader are errors; a limit above 4 warns (it would never bind). `legalCommands` enumerates only paths within the limit.
 
 ### 2.7 Units
 
@@ -315,42 +310,42 @@ ssr <NAME> effect <EFFECT_CODE> [params...]
 ```
 
 - One effect per line. **One SSR may have several effect lines; they accumulate** (e.g. Fortified City, Infantry with Pikes, Rigid Artillery, Superior Charging Cavalry each have 2–3 lines). A scenario referencing an undefined SSR is an error; a defined SSR used by no scenario is fine.
-- The catalogue (22): era/terrain traits `BAYONET_DOCTRINE`, `FORTIFIED_CITY`,
+- The catalogue has 15 definitions: `BAYONET_DOCTRINE`, `FORTIFIED_CITY`,
   `INFANTRY_WITH_PIKES`, `INFERIOR_ARTILLERY`, `INFERIOR_HORSEMEN`,
   `INFERIOR_INFANTRY`, `MATCHLOCK_INFANTRY`, `RIGID_ARTILLERY`,
-  `ROUGH_TERRAIN_MASTERY`, `SUPERIOR_CHARGING_CAVALRY`, `SUPERIOR_HORSEMEN`,
-  `VOLLEY_FIRE`; doctrine/quality traits `BAYONET_ASSAULT`, `SHOCK_DOCTRINE`,
-  `FIERCE_SHOCK`, `ELUSIVE_HORSEMEN`, `VERY_ELUSIVE_HORSEMEN`,
-  `ELUSIVE_LIGHT_HORSE`, `TENACIOUS_LINE`, `STEADY_INFANTRY`, `MOUNTED_FIRE`,
+  `SUPERIOR_CHARGING_CAVALRY`, `SUPERIOR_HORSEMEN`, `VOLLEY_FIRE`,
+  `ELUSIVE_HORSEMEN`, `VERY_ELUSIVE_HORSEMEN`, `ELUSIVE_LIGHT_HORSE` and
   `UNWIELDY_CAVALRY` (effects in RULES_SPEC §13). There are no per-game rule
   toggles and no engine knowledge of countries, scenario dates or eras: the
   core rules read as roughly mid-18th-century, and earlier/later or
   army-specific flavour — pike and matchlock infantry at the start of the
-  era, rigid artillery, volley fire, shock doctrines — is expressed by
+  era, rigid artillery, volley fire, elusive horse — is expressed by
   assigning traits in scenario data, scoped by side and, where needed,
   `types=`/`nationality=`/`terrains=` data tokens. Extending the era should
-  mean new trait definitions, not engine eras or new unit types.
+  mean new trait definitions, not engine eras or new unit types. New traits
+  are added as a scenario needs them.
+- The defender reaction table itself (who rolls, weights, doctrine,
+  terrain, leaders, bands and outcomes, RULES_SPEC §7.3) is an engine rule,
+  not chart data. Data reaches it only through trait effects:
+  `REACTION_DRM` and `AUTO_RETREAT_FROM_INFANTRY_CLOSE`, plus the scenario
+  scopes above.
 - Shared parameter grammar:
   - `<scope>` = `ALL`, a unit class (`INFANTRY`, `LIGHT_FOOTMEN`, `HORSEMEN`, `CANNONS`), a type code, or a comma list mixing them (e.g. `INFANTRY,SK`). INFANTRY is EL/LI/GR. An assignment-level `types=` in the scenario (§2.4) overrides this scope for that assignment, and `nationality=` (§2.4) further restricts it to one nationality.
   - `<kinds>` = `ALL` or a comma list of `FIRE` (meaning FIRE1–FIRE3), `FIRE1`, `FIRE2`, `FIRE3`, `CLOSE`, `CHARGE`, `DEFENSIVE`. Defensive Fire uses the FIRE1 column, so R1-scoped effects list `DEFENSIVE` explicitly where they apply to it.
   - `<terrainList>` = comma list of terrain types (e.g. `TOWN,FORT`). An assignment-level `terrains=` in the scenario (§2.4) replaces this list for that assignment.
 - **Final effect-code list (as implemented in `ChartData`/`Engine`):**
-  - `DICE_DELTA <int> <scope> <kinds> [MP_AT_LEAST_<n>] [FROM_TERRAIN=<terrainList>]` — attacker-side dice added/removed. Optional `MP_AT_LEAST_<n>` restricts to attackers at ≥ n MP (Volley Fire); optional `FROM_TERRAIN=` restricts to firing from those terrains (Rough Terrain Mastery).
+  - `DICE_DELTA <int> <scope> <kinds> [MP_AT_LEAST_<n>] [FROM_TERRAIN=<terrainList>]` — attacker-side dice added/removed. Optional `MP_AT_LEAST_<n>` restricts to attackers at ≥ n MP (Volley Fire); optional `FROM_TERRAIN=` restricts to firing from those terrains (no shipped trait uses it).
   - `DICE_DRM <int> <scope> <kinds>` — attacker-side per-die DRM, named in the modifier pipeline (Infantry with Pikes).
-  - `TARGET_DICE_DELTA <int> <scope> <kinds> [TARGET_TERRAIN=<terrainList>] [ATTACKER=<scope>]` — dice added/removed for attacks **on** a hex held by this side; `<scope>` = occupant types that must be present (Fortified City: -2 dice vs Town/Fort hexes). Optional `ATTACKER=` restricts to attackers of that scope (Steady Infantry: horsemen only).
+  - `TARGET_DICE_DELTA <int> <scope> <kinds> [TARGET_TERRAIN=<terrainList>] [ATTACKER=<scope>]` — dice added/removed for attacks **on** a hex held by this side; `<scope>` = occupant types that must be present (Fortified City: -2 dice vs Town/Fort hexes). Optional `ATTACKER=` restricts to attackers of that scope (no shipped trait uses it).
   - `NO_CLEAR_CHARGE_BONUS <scope>` — Horsemen charging a hex holding such a unit in Clear terrain do not get the +1 clear-terrain charge DRM (Pikes).
-  - `NO_FLANK_DIE <scope>` — enemy flank attacks on such units roll no extra flank die (Pikes). **Currently vacuous:** the engine has no flank-attack die yet; recorded so the rule is not lost.
   - `NO_FIRE <scope>` — such units cannot fire at all, including Defensive Fire (Superior Charging Cavalry, CV).
   - `NO_CLOSE_OR_CHARGE_INTO <terrainList>` — hexes of these terrains held by this side cannot be targeted by Close Combat or Charge at all (Fortified City: `TOWN,FORT`).
   - `MOVE_CAP_COST <int> <scope>` — Move action costs this many CAP instead of the base cost (Rigid Artillery: AR move costs 2).
-  - `RETREAT_DESTROYS <scope>` — such a unit forced to Retreat is destroyed instead; it still rolls Defensive Fire (Rigid Artillery).
-  - `WITHDRAW_DRM <int> <scope>` — DRM on withdraw morale checks (Elusive Horsemen -1, Very Elusive Horsemen / Elusive Light Horse -2).
-  - `CAP_COST_AT_MOST <action> <int> <scope>` — that action costs at most this many CAP for such units (Bayonet Assault / Shock Doctrine: Close Combat at most 2).
-  - `TENACITY <scope>` — a unit that would be eliminated rolls D6; on 1 it remains at MP 1, including the forced-retreat destruction path (Tenacious Line, LI).
-  - `CHART_ROW <scope> <type> <kinds>` — use another type's battle-chart row for those kinds (Mounted Fire: DR as LI for FIRE1/FIRE2/DEFENSIVE).
-  - `AUTO_RETREAT_FROM_INFANTRY_CLOSE <scope>` — automatically retreats when targeted by Infantry Close Combat (Elusive Light Horse, HU).
+  - `RETREAT_DESTROYS <scope>` — such a unit forced to retreat, or displaced, is destroyed instead; defensive fire only where its reaction allows it (Rigid Artillery: AR stands in Close Combat, is shaken by a Charge).
+  - `REACTION_DRM <int> <scope> [VS_HORSEMEN]` — DRM on the automatic defender reaction roll (RULES_SPEC §7.3), optionally only against horsemen. Negative gives way more easily (Elusive Horsemen -1, Very Elusive Horsemen and Elusive Light Horse -2); positive stands firmer (Infantry with Pikes +2 `VS_HORSEMEN`). Several applicable effects accumulate, and each is named in the reaction preview and log. Any other third token is a validation error.
+  - `AUTO_RETREAT_FROM_INFANTRY_CLOSE <scope>` — gives way with no reaction die when targeted by Infantry Close Combat, withdrawing if a legal hex exists and otherwise shaken (Elusive Light Horse, HU).
   - `UNWIELDY_CHARGE <scope>` — morale-checks when charging; failure inflicts 1 hit (Unwieldy Cavalry, CV).
-  - `HIT_PER_DEFENDER_MORALE_PASS <scope>` — the attacker takes 1 automatic hit for each defender morale check passed in its Close Combat/Charge (Fierce Shock).
+- Removed traits and effect codes are not aliases: an undefined trait name is an error at load, and an unknown effect code is a validation error, so old data fails by name instead of playing under silently different rules.
 - Dice-modifier stacking is an engine interpretation, not data: all deltas apply, then the blue-cell `maxDice` cap, floor 0 (RULES_QUESTIONS §G5).
 - Adding a new effect code requires engine support in the modifier pipeline; unknown codes must fail loudly, not be ignored. (Earlier provisional codes such as `dice-mod`/`dice-set`/`drm`/`morale-drm`/`move-mod` were never shipped and do not exist in the implemented format.)
 
@@ -420,3 +415,20 @@ exit conditions, checked success-first:
 in plan scoring, evaluation and move prescoring — a strong bias, not
 a wall. The active phase shows in the sidebar AI plan one-liner.
 No phase plans are shipped.
+
+## 6. Saves
+
+A save is not scenario data, but its format is versioned here because old
+files must fail clearly. It records `format 2`, the scenario name, seed,
+per-side control and CAP handicap, the historical-plan toggle, any AI phase
+state, and one `command ...` line per submitted command; loading replays
+the commands through the engine, so dice are deterministic from the seed
+and no board state is stored. Ending a turn is `END_TURN`, or
+`END_TURN seize` when that same command included a seize attempt; the only
+`RESOLVE <index>` lines answer the active side's own pending decisions
+(re-aiming fire, advancing after range-1 fire, Army Commander replacement).
+
+A file without `format 2` is refused by name and the game in progress is
+left untouched: earlier saves replay opponent reaction decisions and
+round-start seize commands that no longer exist, so they cannot be replayed
+under the no-input turn.

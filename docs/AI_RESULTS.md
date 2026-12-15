@@ -1,5 +1,15 @@
 # AI benchmark results
 
+> **Historical benchmark record.** The measurements and implementation
+> descriptions below predate the no-input turn and dynamic initiative.
+> Defender reactions, ambushes, retreat destinations, displacement,
+> hit-allocation ties and leader placement are now resolved automatically
+> by the engine; the only pending decisions belong to the active side
+> (re-aiming fire, advancing, or replacing an Army Commander). References
+> below to pending defender reactions or reaction choices therefore
+> describe the benchmarked version, not the current rules, and the numbers
+> have not been remeasured for the current game.
+
 This document records how the current **Hard** AI (the search-tier
 implementation in `SearchAi` / `SearchTactician`) was tested against the
 previous Hard AI, retained as the `oldhard` benchmark opponent.

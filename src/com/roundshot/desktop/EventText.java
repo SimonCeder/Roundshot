@@ -12,10 +12,13 @@ import com.roundshot.core.Hex;
 import com.roundshot.core.HexGrid;
 import com.roundshot.core.Leader;
 import com.roundshot.core.PendingDecision;
+import com.roundshot.core.Reaction;
 import com.roundshot.core.ScenarioDef;
 import com.roundshot.core.Side;
 import com.roundshot.core.TerrainType;
 import com.roundshot.core.Unit;
+import com.roundshot.core.UnitClass;
+import com.roundshot.core.UnitType;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -94,16 +97,48 @@ final class EventText {
         return sum;
     }
 
+    static String signedDrm(int drm) {
+        return drm >= 0 ? "+" + drm : String.valueOf(drm);
+    }
+
+    static String reactionKindName(Reaction.Kind kind) {
+        return switch (kind) {
+            case FIRE -> "fire";
+            case CLOSE -> "close combat";
+            case CHARGE -> "charge";
+        };
+    }
+
+    static String reactionBandName(Reaction.Band band) {
+        return switch (band) {
+            case GIVE_WAY -> "GIVE WAY";
+            case STAND -> "STAND";
+            case FIRM -> "FIRM";
+        };
+    }
+
+    /** Whole percent, for exact sixths/thirty-sixths shown beside fractions. */
+    static String percent(double probability) {
+        return String.format(Locale.ROOT, "%.0f%%", probability * 100);
+    }
+
     // ------------------------------------------------------------- events
 
     static String event(GameState state, GameEvent e) {
         if (e instanceof GameEvent.GameTurnStarted ev) {
             return "=== Game turn " + ev.turn() + " of " + state.scenario().turns() + " ===";
-        } else if (e instanceof GameEvent.SeizeInitiativeOffered ev) {
-            return ev.side() + " may attempt to seize the initiative (costs 1 stored CAP).";
         } else if (e instanceof GameEvent.InitiativeSeizeAttempt ev) {
-            return ev.side() + " seize attempt: " + ev.rollSecond() + " vs " + ev.rollFirst()
-                    + " (die + Army Commander rating) - " + (ev.success() ? "SUCCESS, turn order swapped." : "failed.");
+            return ev.challenger() + " spends 1 remaining CAP to seize the initiative: D6 "
+                    + ev.challengerDie() + " + Army Commander rating " + ev.challengerRating()
+                    + " = " + (ev.challengerDie() + ev.challengerRating())
+                    + " vs holder " + ev.holder() + " D6 " + ev.holderDie()
+                    + " + rating " + ev.holderRating()
+                    + " = " + (ev.holderDie() + ev.holderRating())
+                    + " (tie keeps the holder) - "
+                    + (ev.success()
+                            ? "SUCCESS, " + ev.challenger()
+                                    + " holds the initiative from the next game turn."
+                            : "failed, " + ev.holder() + " keeps the initiative.");
         } else if (e instanceof GameEvent.CapRolled ev) {
             return ev.side() + " CAP: base " + ev.baseCap() + " + stored " + ev.storedUsed()
                     + " + die " + ev.die() + " (bonus +" + ev.dieBonus() + ") = " + ev.total() + " CAP available.";
@@ -135,6 +170,35 @@ final class EventText {
                     + ev.die() + ", modifiers " + modifiers(ev.modifiers())
                     + " = " + ev.modifiedRoll() + " vs effective MP " + ev.effectiveMp()
                     + " - " + (ev.passed() ? "PASSED." : "FAILED.");
+        } else if (e instanceof GameEvent.DefenderReaction ev) {
+            // The automatic reaction in full: who, against what, the die
+            // (or that none was rolled), every named DRM, the band and
+            // what the band means here. Nobody chose this; the log is
+            // where the player can audit it.
+            StringBuilder sb = new StringBuilder();
+            sb.append("Reaction, ").append(unitName(state, ev.defenderUnitId()))
+                    .append(" vs ").append(unitName(state, ev.attackerUnitId()))
+                    .append(" (").append(reactionKindName(ev.kind())).append("): ");
+            if (ev.die() == 0) {
+                sb.append("no die rolled");
+                if (!ev.modifiers().isEmpty()) {
+                    sb.append(" (position DRMs ").append(signedDrm(ev.totalDrm()))
+                            .append(": ").append(modifiers(ev.modifiers()))
+                            .append(", not rolled)");
+                }
+            } else {
+                sb.append("D6 ").append(ev.die())
+                        .append(" + DRM ").append(signedDrm(ev.totalDrm()))
+                        .append(" (").append(modifiers(ev.modifiers())).append(")")
+                        .append(" = ").append(ev.total())
+                        .append(" (<=2 give way, 3-4 stand, >=5 firm)");
+            }
+            sb.append(" - ").append(reactionBandName(ev.band()))
+                    .append(", ").append(ev.outcome()).append('.');
+            return sb.toString();
+        } else if (e instanceof GameEvent.GiveWayBlocked ev) {
+            return unitName(state, ev.unitId()) + " gave way but cannot withdraw ("
+                    + ev.reason() + ").";
         } else if (e instanceof GameEvent.DiceRolled ev) {
             int drm = modifierSum(ev.modifiers());
             return unitName(state, ev.attackerUnitId()) + " " + combatKindName(ev.kind())
@@ -169,7 +233,7 @@ final class EventText {
             return unitName(state, ev.unitId()) + " displaced by a retreat, "
                     + HexGrid.label(ev.from()) + " -> " + HexGrid.label(ev.to()) + ".";
         } else if (e instanceof GameEvent.LeaderWithdrew ev) {
-            return leaderName(state, ev.leaderId()) + " withdraws free with the unit, "
+            return leaderName(state, ev.leaderId()) + " follows the withdrawing unit, "
                     + HexGrid.label(ev.from()) + " -> " + HexGrid.label(ev.to()) + ".";
         } else if (e instanceof GameEvent.AdvanceBlocked ev) {
             return unitName(state, ev.unitId()) + " cannot advance into "
@@ -498,7 +562,7 @@ final class EventText {
                 sb.append(' ').append(String.join(",", types));
             }
             sb.append(" through turn ").append(rule.throughTurn())
-                    .append(" (eligible ambushers; attempts automatically succeed, no die roll).\n");
+                    .append(" (eligible ambushers; the automatic attempt succeeds with no die roll).\n");
         }
         for (ScenarioDef.Immobility im : state.scenario().immobile()) {
             sb.append(im.side()).append(' ').append(im.type().code())
@@ -511,53 +575,31 @@ final class EventText {
 
     // ------------------------------------------------------------- decisions
 
-    /** Enriched prompt for a pending decision, with names instead of raw ids. */
+    /**
+     * Enriched prompt for a pending decision, with names instead of raw
+     * ids. Only the active side is ever asked anything, and only about
+     * its own action: re-aiming fire, advancing after range-1 fire, and
+     * Army Commander replacement on its own turn. Defender reactions,
+     * retreats, hit ties, leader placement and ambush are engine rules,
+     * so no prompt here ever waits for the opponent.
+     */
     static String decisionPrompt(GameState state, PendingDecision d) {
         StringBuilder sb = new StringBuilder();
         sb.append(d.decidingSide()).append(" to decide: ");
-        if (d instanceof PendingDecision.WithdrawOrStand w) {
-            sb.append(unitName(state, w.defenderUnitId())).append(" in ")
-                    .append(HexGrid.label(w.targetHex())).append(" may withdraw before ")
-                    .append(unitName(state, w.attackerUnitId())).append(" fires. Withdraw or stand?");
-        } else if (d instanceof PendingDecision.LeaderWithdrawChoice l) {
-            sb.append(leaderName(state, l.leaderId())).append(" may withdraw free with ")
-                    .append(unitName(state, l.unitId())).append(" to ")
-                    .append(HexGrid.label(l.to())).append(", or stay in ")
-                    .append(HexGrid.label(l.from())).append('.');
-        } else if (d instanceof PendingDecision.TargetChoice t) {
-            sb.append(unitName(state, t.attackerUnitId())).append(" chooses a fire target")
-                    .append(t.allowCancel() ? " (or cancel the fire)" : "")
+        if (d instanceof PendingDecision.TargetChoice t) {
+            sb.append(unitName(state, t.attackerUnitId()))
+                    .append(" re-aims its fire (a defender gave way, or the declared"
+                            + " target is no longer legal); the new target rolls no"
+                            + " second reaction")
+                    .append(t.allowCancel() ? ", or cancel the fire" : "")
                     .append(". Click a highlighted hex.");
-        } else if (d instanceof PendingDecision.HitAllocationTie h) {
-            sb.append("allocate a hit (").append(h.context().remainingHits())
-                    .append(" remaining) in ").append(HexGrid.label(h.context().targetHex()))
-                    .append(" - tied highest-MP units, owner chooses.");
         } else if (d instanceof PendingDecision.AdvanceChoice a) {
             sb.append(unitName(state, a.unitId())).append(" may advance into ")
                     .append(HexGrid.label(a.into())).append(". Advance or stay?");
-        } else if (d instanceof PendingDecision.LeaderPlacementTie l) {
-            sb.append("place displaced leader ").append(leaderName(state, l.leaderId()))
-                    .append(" with a nearest friendly unit - which hex? (click a highlighted hex)");
         } else if (d instanceof PendingDecision.AcReplacement a) {
             sb.append("attempt Army Commander replacement")
                     .append(a.retry() ? " again (this attempt costs 1 CAP)" : "")
                     .append(", or decline?");
-        } else if (d instanceof PendingDecision.CloseCombatReaction c) {
-            sb.append("react to close combat by ").append(unitName(state, c.attackerUnitId()))
-                    .append(" into ").append(HexGrid.label(c.targetHex())).append('.');
-        } else if (d instanceof PendingDecision.RetreatDestination r) {
-            boolean displaced = !r.context().stack().isEmpty();
-            sb.append(unitName(state, r.unitId()))
-                    .append(displaced ? " is displaced and retreats"
-                            : r.context().withdraw() ? " withdraws" : " retreats")
-                    .append(" - to which hex? (click a highlighted hex;"
-                            + " a hex naming a displaced unit pushes that unit out first)");
-        } else if (d instanceof PendingDecision.AmbushOffer a) {
-            sb.append(unitName(state, a.ambusherUnitId())).append(" may ambush ")
-                    .append(unitName(state, a.movingUnitId())).append(" as it moves. Ambush or let it pass?");
-        } else if (d instanceof PendingDecision.ChargeReaction c) {
-            sb.append(unitName(state, c.defenderUnitId())).append(" reacts to the charge into ")
-                    .append(HexGrid.label(c.charge().targetHex())).append('.');
         } else {
             sb.append(d.description());
         }
@@ -568,16 +610,6 @@ final class EventText {
     static String decisionOptionLabel(GameState state, PendingDecision d, int index) {
         List<String> options = d.options();
         String base = index < options.size() ? options.get(index) : ("Option " + index);
-        if (d instanceof PendingDecision.HitAllocationTie h && index < h.candidateUnitIds().size()) {
-            int id = h.candidateUnitIds().get(index);
-            try {
-                Unit u = state.unitById(id);
-                return "Hit " + u.type().code() + " #" + id + " (MP " + u.mp() + "/" + u.startMp()
-                        + ", VP " + vp(u.vp()) + ") at " + HexGrid.label(u.hex());
-            } catch (RuntimeException ignored) {
-                return base;
-            }
-        }
         if (d instanceof PendingDecision.AcReplacement a && index < a.candidateLeaderIds().size()) {
             int id = a.candidateLeaderIds().get(index);
             try {
@@ -590,13 +622,8 @@ final class EventText {
         }
         Hex hex = decisionOptionHex(d, index);
         if (hex != null) {
-            String label = HexGrid.label(hex) + " - " + terrainName(state.terrainAt(hex))
+            return HexGrid.label(hex) + " - " + terrainName(state.terrainAt(hex))
                     + occupantsSuffix(state, hex);
-            if (d instanceof PendingDecision.RetreatDestination r
-                    && index < r.displacedUnitIds().size() && r.displacedUnitIds().get(index) >= 0) {
-                label += " - displace " + unitName(state, r.displacedUnitIds().get(index));
-            }
-            return label;
         }
         return base;
     }
@@ -624,10 +651,6 @@ final class EventText {
     static Hex decisionOptionHex(PendingDecision d, int index) {
         if (d instanceof PendingDecision.TargetChoice t) {
             return index < t.candidateHexes().size() ? t.candidateHexes().get(index) : null;
-        } else if (d instanceof PendingDecision.LeaderPlacementTie l) {
-            return index < l.candidates().size() ? l.candidates().get(index) : null;
-        } else if (d instanceof PendingDecision.RetreatDestination r) {
-            return index < r.destinations().size() ? r.destinations().get(index) : null;
         } else if (d instanceof PendingDecision.AdvanceChoice a) {
             return index == 0 ? a.into() : null;
         }
@@ -637,8 +660,6 @@ final class EventText {
     // ------------------------------------------------------------- commands / preview
 
     static String commandLabel(GameState state, Command command) {
-        if (command instanceof Command.AttemptSeizeInitiative) return "Attempt to seize initiative";
-        if (command instanceof Command.DeclineSeizeInitiative) return "Decline seize initiative";
         if (command instanceof Command.MoveUnit c) {
             return "Move " + unitName(state, c.unitId()) + " to "
                     + HexGrid.label(c.path().get(c.path().size() - 1)) + " via " + pathLabel(c.path());
@@ -677,7 +698,9 @@ final class EventText {
         if (command instanceof Command.UseCapReduction c) {
             return "Declare CAP reduction for " + unitName(state, c.unitId());
         }
-        if (command instanceof Command.EndTurn) return "End turn";
+        if (command instanceof Command.EndTurn c) {
+            return c.attemptSeize() ? "Attempt to seize initiative, then end turn" : "End turn";
+        }
         if (command instanceof Command.ResolveDecision c) return "Resolve decision, option " + c.optionIndex();
         return String.valueOf(command);
     }
@@ -687,7 +710,12 @@ final class EventText {
      * ({@link Engine#previewCombatFrom}): battle-table base, every dice-count and
      * DRM modifier with its source, final dice/threshold and exact
      * probabilities. {@code fromHex} is where the attacker fires from (the
-     * destination hex for skirmish move-then-fire). Unknown chart data and
+     * destination hex for skirmish move-then-fire; a charge is priced
+     * from the hex it will strike from). Before the dice pool it shows
+     * each defender's automatic reaction from
+     * {@link Engine#previewReaction}: named DRMs and exact band odds,
+     * so a light screen that will probably give way is visible before
+     * CAP is spent. Unknown chart data and
      * blank cells are reported as the engine refusing the combat, never
      * guessed around.
      */
@@ -719,6 +747,7 @@ final class EventText {
                     .append(shown != cost ? " (" + cost + " before the CAP reduction)" : "")
                     .append(" of ").append(state.capAvailable()).append(" available.");
         }
+        sb.append(reactionPreviewText(engine, attacker, kind, fromHex, targetHex));
         Engine.CombatPreview preview;
         try {
             preview = engine.previewCombatFrom(attacker.id(), kind, fromHex, targetHex);
@@ -726,7 +755,7 @@ final class EventText {
             sb.append("\nEngine preview unavailable: ").append(e.getMessage());
             return sb.toString();
         }
-        sb.append("\nBattle table base (")
+        sb.append("\nIf combat proceeds, battle table base (")
                 .append(attacker.type().code()).append(' ').append(kind)
                 .append("): threshold ").append(preview.chartThreshold())
                 .append(", ").append(preview.chartDice()).append(" dice.");
@@ -752,6 +781,72 @@ final class EventText {
                     .append(String.format(Locale.ROOT, "%.0f%%", distribution.get(k) * 100))
                     .append(k + 1 < distribution.size() ? "," : ".");
         }
+        return sb.toString();
+    }
+
+    /**
+     * Automatic defender reactions for one armed attack, exact and
+     * named. Defensive fire provokes no reaction. Under fire only
+     * SK/HU/DR roll; in close combat and charge every defender reacts,
+     * artillery and an automatic-retreat trait without a die. The odds
+     * are the engine's own preview, never recomputed here.
+     */
+    static String reactionPreviewText(Engine engine, Unit attacker, CombatKind kind,
+                                      Hex fromHex, Hex targetHex) {
+        Reaction.Kind reactionKind = switch (kind) {
+            case FIRE1, FIRE2, FIRE3 -> Reaction.Kind.FIRE;
+            case CLOSE -> Reaction.Kind.CLOSE;
+            case CHARGE -> Reaction.Kind.CHARGE;
+            case DEFENSIVE -> null;
+        };
+        if (reactionKind == null) return "";
+        List<Unit> defenders = new ArrayList<>(engine.state().aliveUnitsAt(targetHex).stream()
+                .filter(u -> !u.side().equals(attacker.side())).toList());
+        if (defenders.isEmpty()) return "";
+        defenders.sort((a, b) -> Integer.compare(a.id(), b.id()));
+        StringBuilder sb = new StringBuilder();
+        sb.append("\nReactions (automatic):");
+        for (Unit defender : defenders) {
+            Reaction.Preview preview = engine.previewReaction(
+                    defender.id(), attacker.id(), reactionKind, fromHex);
+            sb.append("\n ").append(defender.type().code()).append(" #").append(defender.id())
+                    .append(": ");
+            boolean fireScreen = defender.type() == UnitType.SK
+                    || defender.type() == UnitType.HU || defender.type() == UnitType.DR;
+            if (reactionKind == Reaction.Kind.FIRE && !fireScreen) {
+                sb.append("no reaction to fire.");
+            } else if (!preview.rolls()) {
+                sb.append("no die - ").append(reactionBandName(preview.automaticBand()));
+                if (defender.type() == UnitType.AR) {
+                    sb.append(reactionKind == Reaction.Kind.CHARGE
+                            ? " (shaken: no defensive fire, retreats after the charge dice if alive)."
+                            : " (artillery stands; defensive fire where eligible).");
+                } else {
+                    sb.append(" (automatic retreat from infantry close combat).");
+                }
+            } else {
+                // Odds first, so they stay visible even where the fixed
+                // context zone clips the tail (full text is the tooltip).
+                sb.append("give way ").append(percent(preview.giveWayProbability()))
+                        .append(", stand ").append(percent(preview.standProbability()))
+                        .append(", firm ").append(percent(preview.firmProbability()))
+                        .append(" [D6 ").append(signedDrm(preview.totalDrm()))
+                        .append(": ").append(modifiers(preview.modifiers())).append("]");
+                if (reactionKind == Reaction.Kind.CHARGE
+                        && defender.unitClass() == UnitClass.HORSEMEN
+                        && preview.firmProbability() > 0) {
+                    sb.append(" (firm may countercharge)");
+                }
+                sb.append('.');
+            }
+        }
+        sb.append(switch (reactionKind) {
+            case FIRE -> "\nGive way withdraws if able; any withdrawal lets you re-aim/cancel.";
+            case CLOSE -> "\nSK/HU/DR/CV withdraw if able; infantry/trapped shaken."
+                    + " Stand/firm may defensive-fire.";
+            case CHARGE -> "\nSK/HU/DR/CV withdraw if able; infantry/trapped shaken."
+                    + " A firm horseman may countercharge.";
+        });
         return sb.toString();
     }
 

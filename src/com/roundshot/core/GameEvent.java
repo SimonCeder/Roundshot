@@ -12,8 +12,14 @@ public sealed interface GameEvent {
     record Modifier(String name, int value) {}
 
     record GameTurnStarted(int turn) implements GameEvent {}
-    record SeizeInitiativeOffered(Side side) implements GameEvent {}
-    record InitiativeSeizeAttempt(Side side, int rollFirst, int rollSecond, boolean success) implements GameEvent {}
+    /**
+     * End-of-turn seize attempt: challenger D6 + Army Commander rating must
+     * exceed holder D6 + rating (tie keeps the holder). On success the
+     * challenger holds the initiative from the next game turn.
+     */
+    record InitiativeSeizeAttempt(Side challenger, Side holder, int challengerDie,
+                                  int challengerRating, int holderDie, int holderRating,
+                                  boolean success) implements GameEvent {}
     record CapRolled(Side side, int die, int dieBonus, int baseCap, int storedUsed, int total) implements GameEvent {}
     record CapStored(Side side, int amount) implements GameEvent {}
     record CapReductionDeclared(int unitId) implements GameEvent {}
@@ -37,6 +43,21 @@ public sealed interface GameEvent {
                        int effectiveMp, boolean passed, String reason) implements GameEvent {
         public MoraleCheck { modifiers = List.copyOf(modifiers); }
     }
+    /**
+     * Automatic defender reaction (see Reaction). {@code die} is the D6, or 0
+     * when no die was rolled (artillery, automatic-retreat trait);
+     * {@code modifiers} are the named DRMs, {@code total} is die + DRM (0 when
+     * no die), and {@code outcome} says in words what the band means here
+     * (withdraws / shaken / stands / firm / countercharges).
+     */
+    record DefenderReaction(int defenderUnitId, int attackerUnitId, Reaction.Kind kind,
+                            int die, List<Modifier> modifiers, int total,
+                            Reaction.Band band, String outcome) implements GameEvent {
+        public DefenderReaction { modifiers = List.copyOf(modifiers); }
+        public int totalDrm() { return modifiers.stream().mapToInt(Modifier::value).sum(); }
+    }
+    /** A unit that gave way has no legal withdraw destination: it is shaken instead. */
+    record GiveWayBlocked(int unitId, String reason) implements GameEvent {}
     record DiceRolled(int attackerUnitId, CombatKind kind, Hex targetHex, List<Integer> dice,
                       List<Modifier> modifiers, int threshold, int hits) implements GameEvent {
         public DiceRolled { dice = List.copyOf(dice); modifiers = List.copyOf(modifiers); }
@@ -54,7 +75,7 @@ public sealed interface GameEvent {
     record Retreated(int unitId, Hex from, Hex to) implements GameEvent {}
     /** A friendly unit displaced by a retreat into its hex, retreating in turn. */
     record UnitDisplaced(int unitId, Hex from, Hex to) implements GameEvent {}
-    /** A leader exercising the free withdraw with a withdrawing unit. */
+    /** A leader automatically following a withdrawing unit it was stacked with. */
     record LeaderWithdrew(int leaderId, Hex from, Hex to) implements GameEvent {}
     record Advanced(int unitId, Hex from, Hex to) implements GameEvent {}
     /** Mandatory or offered advance withheld, e.g. it would cross impassable terrain. */

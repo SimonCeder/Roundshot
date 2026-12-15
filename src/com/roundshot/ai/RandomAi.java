@@ -30,7 +30,11 @@ public final class RandomAi implements AiPlayer {
                 .filter(c -> !(c instanceof Command.EndTurn)).toList();
         boolean hasEnd = nonEnd.size() < legal.size();
         if (hasEnd && (nonEnd.isEmpty() || rng.rollD10() < 2)) {
-            return new Command.EndTurn();
+            // A seize attempt is just another legal way to end the turn:
+            // take it half the time it is offered, so the baseline
+            // exercises the rule.
+            return legal.contains(new Command.EndTurn(true)) && rng.rollD10() < 5
+                    ? new Command.EndTurn(true) : new Command.EndTurn();
         }
         List<Command> pool = nonEnd.isEmpty() ? legal : nonEnd;
         return pool.get(Math.floorMod(rng.rollD10() * 31 + rng.rollD6(), pool.size()));

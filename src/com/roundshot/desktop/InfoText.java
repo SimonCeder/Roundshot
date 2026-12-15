@@ -30,8 +30,7 @@ import java.util.TreeMap;
  * correction in {@code data/charts/} shows up here automatically.
  *
  * <p>The one deliberate mirror of engine logic is the attacker-side dice
- * count in {@link #firepower}: chart dice (CHART_ROW traits included),
- * the reduced-MP adjustment,
+ * count in {@link #firepower}: chart dice, the reduced-MP adjustment,
  * Elite +1 at range 1 / Defensive / Close, SSR
  * dice deltas and DRM scoped to this unit, the blue-cell cap and the
  * zero floor — the same attacker-side steps as
@@ -106,18 +105,7 @@ final class InfoText {
 
     private static FirepowerRow firepowerRow(GameState state, Unit unit, CombatKind kind) {
         List<AppliedSsr> applied = appliedSsrs(state, unit);
-        // CHART_ROW scenario traits, mirroring Engine.previewCombat: the
-        // last matching trait supplies the battle-table row for this kind.
         UnitType cellType = unit.type();
-        String chartRowTrait = null;
-        for (AppliedSsr a : applied) {
-            if (a.def().effectCode().equals("CHART_ROW")
-                    && ssrScopeApplies(a, a.def().param(0), unit)
-                    && ChartData.SsrDef.kindsMatch(a.def().param(2), kind)) {
-                cellType = UnitType.fromCode(a.def().param(1));
-                chartRowTrait = prettySsrName(a.def().name());
-            }
-        }
         ChartData.BattleCell cell = state.charts().battleCellOrNull(cellType, kind);
         String label = combatLabel(kind);
         if (cell == null || cell.threshold() == null || cell.dice() == null) {
@@ -138,10 +126,6 @@ final class InfoText {
                 + ": " + cell.dice() + " dice, threshold " + cell.threshold()
                 + (cell.maxDice() != null ? ", blue cell (max " + cell.maxDice() + " dice)" : "")
                 + ".");
-        if (chartRowTrait != null && cellType != unit.type()) {
-            notes.add(chartRowTrait + ": " + unit.type().code() + " uses the "
-                    + cellType.code() + " battle-table row here.");
-        }
         int dice = cell.dice();
         // Reduced-MP adjustment (Engine.previewCombat): MP 1, or Infantry
         // at MP 2, rolls at most 2 dice.
@@ -290,29 +274,23 @@ final class InfoText {
                     + " (" + kindsText(p.get(2)) + ")" + conditionText(def);
             case "NO_CLEAR_CHARGE_BONUS" -> "Horsemen charging " + scopeText(p.get(0))
                     + " in Clear terrain get no +1 clear-terrain charge DRM";
-            case "NO_FLANK_DIE" -> "no extra flank die against " + scopeText(p.get(0))
-                    + " (flank die not implemented yet)";
             case "NO_FIRE" -> scopeText(p.get(0)) + " cannot fire at all (incl. Defensive Fire)";
             case "NO_CLOSE_OR_CHARGE_INTO" -> terrainListText(p.get(0))
                     + " hexes held by this side cannot be targeted by Close Combat or Charge";
             case "MOVE_CAP_COST" -> "Move costs " + p.get(0) + " CAP for " + scopeText(p.get(1));
             case "RETREAT_DESTROYS" -> scopeText(p.get(0))
-                    + " forced to Retreat is destroyed instead (still rolls Defensive Fire)";
-            case "WITHDRAW_DRM" -> signed(def.intParam(0))
-                    + " DRM on withdrawal morale checks for " + scopeText(p.get(1));
-            case "CAP_COST_AT_MOST" -> actionText(p.get(0)) + " costs at most "
-                    + p.get(1) + " CAP for " + scopeText(p.get(2));
-            case "TENACITY" -> scopeText(p.get(0))
-                    + " that would be eliminated rolls a D6; on a 1 it remains at 1 MP";
-            case "CHART_ROW" -> scopeText(p.get(0)) + " uses the " + p.get(1)
-                    + " battle-table row in " + kindsText(p.get(2));
+                    + " forced to retreat is destroyed instead"
+                    + " (defensive fire only where its reaction allows it)";
+            case "REACTION_DRM" -> signed(def.intParam(0))
+                    + " DRM on the automatic defender reaction roll for " + scopeText(p.get(1))
+                    + (def.hasParam("VS_HORSEMEN") ? " against horsemen" : "")
+                    + (def.intParam(0) < 0 ? " (gives way more easily)"
+                            : def.intParam(0) > 0 ? " (stands firmer)" : "");
             case "AUTO_RETREAT_FROM_INFANTRY_CLOSE" -> scopeText(p.get(0))
-                    + " automatically retreats when targeted by Infantry Close Combat";
+                    + " gives way with no reaction die when targeted by Infantry"
+                    + " Close Combat (withdraws if a legal hex exists, otherwise shaken)";
             case "UNWIELDY_CHARGE" -> scopeText(p.get(0))
                     + " morale-checks when charging; failure inflicts 1 hit";
-            case "HIT_PER_DEFENDER_MORALE_PASS" -> scopeText(p.get(0))
-                    + " in Close Combat/Charge: 1 automatic hit on the attacker"
-                    + " for each defender morale check passed";
             default -> def.effectCode() + " " + String.join(" ", p);
         };
     }
@@ -369,21 +347,6 @@ final class InfoText {
         return String.join(", ", parts);
     }
 
-    private static String actionText(String action) {
-        return switch (action) {
-            case "MOVE" -> "Move";
-            case "FIRE" -> "Fire";
-            case "SKIRMISH" -> "Skirmish";
-            case "CLOSE" -> "Close Combat";
-            case "CHARGE" -> "Charge";
-            case "RALLY" -> "Rally";
-            case "LEADER_MOVE" -> "Move leader";
-            case "AMBUSH" -> "Ambush";
-            case "BAGGAGE_MOVE" -> "Move baggage train";
-            default -> action;
-        };
-    }
-
     static String terrainListText(String list) {
         List<String> parts = new ArrayList<>();
         for (String token : list.split(",")) {
@@ -433,8 +396,7 @@ final class InfoText {
             ChartData.SsrDef def = a.def();
             String scopeToken = switch (def.effectCode()) {
                 case "DICE_DELTA", "DICE_DRM", "TARGET_DICE_DELTA",
-                     "MOVE_CAP_COST", "WITHDRAW_DRM" -> def.param(1);
-                case "CAP_COST_AT_MOST" -> def.param(2);
+                     "MOVE_CAP_COST", "REACTION_DRM" -> def.param(1);
                 case "NO_CLOSE_OR_CHARGE_INTO" -> null; // hex rule, handled below
                 default -> def.param(0);
             };
@@ -489,8 +451,8 @@ final class InfoText {
 
     /**
      * Chart CAP cost of an action for a unit with the scenario's SSR/trait
-     * overrides applied (MOVE_CAP_COST, then CAP_COST_AT_MOST caps, as in
-     * the engine), before any declared CAP reduction. Null when the chart
+     * overrides applied (MOVE_CAP_COST, as in the engine), before any
+     * declared CAP reduction. Null when the chart
      * cost is unknown.
      */
     static Integer actionCap(GameState state, String action, Unit unit) {
@@ -503,13 +465,6 @@ final class InfoText {
                         && ssrScopeApplies(a, a.def().param(1), unit)) {
                     cost = a.def().intParam(0);
                 }
-            }
-        }
-        for (AppliedSsr a : applied) {
-            if (a.def().effectCode().equals("CAP_COST_AT_MOST")
-                    && a.def().param(0).equals(action)
-                    && ssrScopeApplies(a, a.def().param(2), unit)) {
-                cost = Math.min(cost, a.def().intParam(1));
             }
         }
         return cost;
@@ -544,7 +499,9 @@ final class InfoText {
             rules.add("Scenario rule: may only move " + limit + " hex(es) per Leader Move action.");
         }
         if (leader.isArmyCommander()) {
-            rules.add("Army Commander: stores CAP when inactive; seize-initiative roll uses this rating.");
+            rules.add("Army Commander: stores CAP when inactive; its rating is the"
+                    + " initiative-seize die bonus and the number of seize attempts"
+                    + " this commander may make.");
         }
         return rules;
     }

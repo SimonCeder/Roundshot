@@ -11,6 +11,7 @@ import com.roundshot.ai.Plan;
 import com.roundshot.ai.WinModel;
 import com.roundshot.core.Command;
 import com.roundshot.core.Engine;
+import com.roundshot.core.GameEvent;
 import com.roundshot.core.GameState;
 import com.roundshot.core.HexGrid;
 import com.roundshot.core.ScenarioDef;
@@ -41,6 +42,7 @@ public final class AiSelfTest {
         testClassification(data);
         testEnginePrerequisites(data);
         testHints(data, dataDir);
+        testNoInputAiTurn(data);
         testAiLegalityAndDeterminism(data, dataDir);
         System.out.println("AiSelfTest: " + checks + " checks, " + failures
                 + " failure(s)");
@@ -263,6 +265,81 @@ public final class AiSelfTest {
                 "phase tracker state round-trips");
     }
 
+    /**
+     * A full AI turn in a position close enough that the AI really fights:
+     * every defender reaction is an engine rule, the only pending decisions
+     * are the AI side's own, and the opponent is asked exactly nothing
+     * before the turn ends.
+     */
+    private static void testNoInputAiTurn(DataLoader.LoadedData data) {
+        ScenarioDef scenario = DataLoader.parseScenario("ai-turn.scenario", """
+                scenario AiTurn
+                turns 6
+                first RED
+                side RED baseCap 6
+                side BLUE baseCap 3
+                leader RED RedAC rating 2 subordinateRating 1 role ARMY_COMMANDER nationality REDNAT charismatic false at A1
+                leader BLUE BlueAC rating 2 subordinateRating 1 role ARMY_COMMANDER nationality BLUENAT charismatic false at M9
+                terrain G4 WOODS
+                unit RED CV mp 3 vp 1 nationality REDNAT at F5
+                unit RED LI mp 4 vp 1 nationality REDNAT at F7
+                unit RED EL mp 4 vp 2 nationality REDNAT at F3
+                unit RED AR mp 2 vp 1 nationality REDNAT at E5
+                unit BLUE HU mp 2 vp 0.5 nationality BLUENAT at H5
+                unit BLUE GR mp 2 vp 0.5 nationality BLUENAT at G7
+                unit BLUE SK mp 2 vp 1 nationality BLUENAT at G4
+                unit BLUE DR mp 2 vp 1 nationality BLUENAT at H3
+                victory RED vp-at-least 2
+                victory BLUE vp-at-least 99
+                timeout BLUE
+                """);
+        Side red = new Side("RED"), blue = new Side("BLUE");
+        Engine engine = new Engine(scenario, data.charts(), new SeededRng(42));
+        RoundshotAi ai = new RoundshotAi(red, AiDifficulty.NORMAL, 42,
+                AiWeights.defaults(), AiHints.none());
+        int commands = 0, reactions = 0, combatCommands = 0;
+        int opponentDecisions = 0, ownDecisions = 0;
+        boolean ended = false;
+        while (!ended && commands < 100) {
+            GameState state = engine.state();
+            check(state.activeSide().equals(red),
+                    "no-input AI turn: still the AI side's turn");
+            if (state.pending() != null) {
+                if (state.pending().decidingSide().equals(red)) ownDecisions++;
+                else opponentDecisions++;
+            }
+            List<Command> legal = engine.legalCommands();
+            Command choice = ai.choose(state.copyForSimulation(), legal, 600);
+            check(legal.contains(choice), "no-input AI turn: AI choice is legal");
+            if (choice instanceof Command.Fire || choice instanceof Command.CloseCombat
+                    || choice instanceof Command.Charge
+                    || choice instanceof Command.Skirmish) {
+                combatCommands++;
+            }
+            List<GameEvent> events = engine.submit(choice);
+            commands++;
+            reactions += (int) events.stream()
+                    .filter(ev -> ev instanceof GameEvent.DefenderReaction).count();
+            opponentDecisions += (int) events.stream()
+                    .filter(ev -> ev instanceof GameEvent.DecisionRequested d
+                            && !d.decidingSide().equals(red)).count();
+            ended = choice instanceof Command.EndTurn;
+        }
+        check(ended, "no-input AI turn: the AI ends its own turn");
+        check(commands > 1 && combatCommands > 0,
+                "no-input AI turn: a real turn with combat, commands=" + commands
+                        + " combat=" + combatCommands);
+        check(reactions > 0,
+                "no-input AI turn: automatic defender reactions happened: " + reactions);
+        check(opponentDecisions == 0,
+                "no-input AI turn: zero opponent decisions, own=" + ownDecisions);
+        check(engine.state().activeSide().equals(blue)
+                        || engine.state().phase() == GameState.Phase.GAME_OVER,
+                "no-input AI turn: play passes only at the end of the turn");
+        check(engine.state().checkInvariants().isEmpty(),
+                "no-input AI turn: invariants hold");
+    }
+
     private static void testAiLegalityAndDeterminism(DataLoader.LoadedData data,
                                                      Path dataDir) throws Exception {
         AiHints hints = AiHints.load(dataDir.resolve("ai-hints"));
@@ -321,8 +398,12 @@ public final class AiSelfTest {
         int guard = 0;
         while (engine.state().phase() != GameState.Phase.GAME_OVER && guard++ < 5000) {
             GameState state = engine.state();
-            Side decider = state.pending() != null
-                    ? state.pending().decidingSide() : state.activeSide();
+            // No-input turn: a pending decision can only be the active
+            // side's own, so the active AI always chooses next.
+            check(state.pending() == null
+                            || state.pending().decidingSide().equals(state.activeSide()),
+                    "AI game: no opponent decision is ever pending");
+            Side decider = state.activeSide();
             List<Command> legal = engine.legalCommands();
             Command choice = players.get(decider)
                     .choose(state.copyForSimulation(), legal, 120);

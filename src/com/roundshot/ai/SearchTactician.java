@@ -27,10 +27,16 @@ import java.util.LinkedHashMap;
  * Tactical CAP-spending layer for the search-tier AI. It prunes the
  * enumerated commands to a candidate set, scores each candidate on copied
  * states with common-random-number dice samples through the real engine,
- * resolves every pending reaction inside simulations, charges the plan's
- * CAP shadow price, and picks the best. The search tier raises the sample
- * and candidate budgets and uses fixed deterministic work tiers rather than
- * wall-clock cutoffs. All simulation dice come from the AI's own seeded
+ * charges the plan's CAP shadow price, and picks the best. A turn needs
+ * no opponent input: defender reactions, ambush, retreats and hit
+ * allocation are engine rules sampled by the simulation dice, and the
+ * only pending decisions resolved inside a simulation are the active
+ * side's own. Exact reaction expectations price combat pruning and
+ * finalist selection (ReactionPricing); the end-of-turn seize option is
+ * priced exactly rather than sampled (InitiativePricing), in the root
+ * scoring, the winner's-curse re-ranking and the continuation value
+ * alike. The search tier raises the sample and candidate budgets and
+ * uses fixed deterministic work tiers rather than wall-clock cutoffs. All simulation dice come from the AI's own seeded
  * stream, never the game RNG, so decisions are reproducible from the save.
  */
 public final class SearchTactician {
@@ -42,7 +48,10 @@ public final class SearchTactician {
 
     // A/B knobs (system properties; defaults are the validated behaviour,
     // see docs/AI_RESULTS.md 2026-12-15): rs.deadline, rs.deadlineFloorMs,
-    // rs.extraActs, rs.capPrelude, rs.correctedBlend, rs.reactionEval.
+    // rs.extraActs, rs.capPrelude, rs.correctedBlend, rs.reactionEval
+    // (the last now means: evaluate the active side's own pending options
+    // in continuation rollouts instead of taking the first; the name is
+    // kept so old A/B commands still mean the nearest thing).
     static boolean cfg(String name, boolean def) {
         String v = System.getProperty(name);
         return v == null ? def : v.equals("1") || v.equalsIgnoreCase("true");
@@ -56,7 +65,7 @@ public final class SearchTactician {
     private boolean pastDeadline() {
         return deadlineNanos != 0 && System.nanoTime() > deadlineNanos;
     }
-    /** Arms the safety deadline for reaction/seize decisions too. */
+    /** Arms the safety deadline for pending decisions too. */
     public void startDeadline(long budgetMillis) {
         if (cfg("rs.deadline", true)) {
             deadlineNanos = System.nanoTime()
@@ -131,7 +140,7 @@ public final class SearchTactician {
             // Safety stop only: deterministic work tiers normally finish
             // far inside the budget; the cap (budget, at least 1 s so the
             // nominal 250 ms bench tier is not truncated in normal play)
-            // cuts the rare tail of nested reaction chains. Determinism
+            // cuts the rare tail of nested pending chains. Determinism
             // is lost only when the cap actually fires.
             deadlineNanos = System.nanoTime()
                     + Math.max(Math.max(30, budgetMillis), cfgInt("rs.deadlineFloorMs", 1000)) * 1_000_000L;
@@ -205,27 +214,34 @@ public final class SearchTactician {
             if (roots.size() >= rootCount) break;
             roots.add(sc);
         }
+        // Both ends of turn, plain and seize attempt, so the continuation
+        // value compares the attempt against ending plainly and against
+        // spending the CAP, instead of whichever happened to rank first.
         for (Scored sc : greedy) {
             if (sc.candidate().command() instanceof Command.EndTurn
-                    && !roots.contains(sc)) { roots.add(sc); break; }
+                    && !roots.contains(sc)) roots.add(sc);
         }
         return roots;
     }
 
-    private boolean evaluatingReaction;
+    private boolean evaluatingPending;
 
-    /** One-sample evaluated choice among defensive reaction options. */
-    private int evaluateReactionOptions(Engine engine, PendingDecision p,
+    /**
+     * One-sample evaluated choice among the active side's own pending
+     * options, with the same dice seed for every option (common random
+     * numbers, as in the main scoring).
+     */
+    private int evaluatePendingOptions(Engine engine, PendingDecision p,
                                         Plan plan, long seed) {
         Side decider = p.decidingSide();
         Plan dp = decider.equals(plan.side()) ? plan : planFor(engine.state(), decider);
         int best = 0;
         double bestScore = -1e18;
-        evaluatingReaction = true;
+        evaluatingPending = true;
         try {
             for (int option = 0; option < p.options().size(); option++) {
                 GameState copy = engine.state().copyForSimulation();
-                Engine sim = new Engine(copy, new SeededRng(seed + option * 7919L));
+                Engine sim = new Engine(copy, new SeededRng(seed));
                 try {
                     sim.submit(new Command.ResolveDecision(option));
                 } catch (RuntimeException e) {
@@ -236,54 +252,28 @@ public final class SearchTactician {
                 if (score > bestScore) { bestScore = score; best = option; }
             }
         } finally {
-            evaluatingReaction = false;
+            evaluatingPending = false;
         }
         return best;
     }
 
-    /** Cheap reaction policy for continuation rollouts (no recursive search). */
+    /**
+     * Cheap pending policy for continuation rollouts (no recursive
+     * search): the active side's own re-aim, advance or Army Commander
+     * replacement, evaluated one sample per option, or the first option
+     * when that is switched off. There is no defender policy to apply --
+     * reactions, retreat destinations, hit allocation and ambush are
+     * engine rules the rollout dice have already settled.
+     */
     private void resolvePendingHeuristic(Engine engine, Side perspective, Plan plan,
                                          long seed, int salt) {
         int guard = 0;
         while (engine.state().pending() != null && guard++ < 12) {
             PendingDecision p = engine.state().pending();
-            int options = p.options().size();
             int choice = 0;
-            if (options > 1 && cfg("rs.reactionEval", true) && !evaluatingReaction
-                    && (p instanceof PendingDecision.WithdrawOrStand
-                        || p instanceof PendingDecision.CloseCombatReaction
-                        || p instanceof PendingDecision.ChargeReaction
-                        || p instanceof PendingDecision.AdvanceChoice
-                        || p instanceof PendingDecision.AmbushOffer)) {
-                choice = evaluateReactionOptions(engine, p, plan, seed + guard * 31L);
-            } else if (options > 1) {
-                if (p instanceof PendingDecision.WithdrawOrStand) {
-                    choice = 1;
-                } else if (p instanceof PendingDecision.HitAllocationTie tie) {
-                    double worst = Double.MAX_VALUE;
-                    for (int i = 0; i < tie.candidateUnitIds().size(); i++) {
-                        Unit u = engine.state().unitById(tie.candidateUnitIds().get(i));
-                        double v = Evaluator.unitValue(u);
-                        if (v < worst) { worst = v; choice = i; }
-                    }
-                } else if (p instanceof PendingDecision.RetreatDestination rd) {
-                    double best = -1e9;
-                    Side decider = rd.decidingSide();
-                    for (int i = 0; i < rd.destinations().size(); i++) {
-                        Hex h = rd.destinations().get(i);
-                        double score = 0;
-                        ChartData.TerrainDef def = engine.state().charts()
-                                .terrainDef(engine.state().terrainAt(h));
-                        if (def.combatIn() != null) score += -def.combatIn() * 0.5;
-                        if (def.moraleBonus() != null) score += def.moraleBonus() * 0.3;
-                        score += 0.15 * Math.min(5, nearestEnemyDistance(
-                                engine.state(), decider, h));
-                        if (rd.displacedUnitIds().get(i) >= 0) score -= 0.25;
-                        if (score > best) { best = score; choice = i; }
-                    }
-                } else if (p instanceof PendingDecision.LeaderWithdrawChoice) {
-                    choice = 0;
-                }
+            if (p.options().size() > 1 && cfg("rs.reactionEval", true)
+                    && !evaluatingPending && !pastDeadline()) {
+                choice = evaluatePendingOptions(engine, p, plan, seed + guard * 31L);
             }
             try {
                 engine.submit(new Command.ResolveDecision(choice));
@@ -316,17 +306,22 @@ public final class SearchTactician {
         int samples = 20;
         long[] seeds = sampleSeeds(samples);
         double varianceK = varianceCoefficient(plan);
+        InitiativePricing initiative = new InitiativePricing(state, side, plan, weights);
         for (int i = 0; i < k; i++) {
             if (pastDeadline() && !out.isEmpty()) break;
             Candidate c = scored.get(i).candidate();
             Command prelude = preludeFor(c, reducible);
             Candidate priced = priced(c, prelude);
-            double[] evals = simulateEvals(state, prelude, c.command(), side, plan,
-                    seeds, 0);
+            double[] evals = InitiativePricing.isBaselineEndTurn(state, c.command())
+                    ? InitiativePricing.baselineEvals(seeds.length, baseEval)
+                    : simulateEvals(state, prelude,
+                            InitiativePricing.simulationCommand(c.command()), side,
+                            plan, seeds, 0);
             double mean = mean(evals);
             double sd = stdDev(evals, mean);
             double score = (mean - baseEval) - plan.lambda() * priced.capCost()
-                    + varianceK * sd + 0.0005 * priced.prescore();
+                    + varianceK * sd + 0.0005 * priced.prescore()
+                    + initiative.adjustment(c.command(), priced.capCost());
             out.put(c.command(), score);
         }
         return out;
@@ -345,18 +340,27 @@ public final class SearchTactician {
         long[] seeds = sampleSeeds(samples);
         double baseEval = eval(state, side, plan);
         double varianceK = varianceCoefficient(plan);
+        InitiativePricing initiative = new InitiativePricing(state, side, plan, weights);
         Command best = a;
         double bestScore = -1e18;
         for (Command cmd : new Command[]{a, b}) {
-            int cost = new Engine(state, new SeededRng(1)).capCost(cmd);
+            // EndTurn at cap cost 0, as in candidate scoring: the seize
+            // CAP is priced by InitiativePricing, not by lambda.
+            int cost = cmd instanceof Command.EndTurn ? 0
+                    : new Engine(state, new SeededRng(1)).capCost(cmd);
             Candidate tmp = new Candidate(cmd, cost, 0.0, false);
             Command prelude = preludeFor(tmp, reducible);
             Candidate priced = priced(tmp, prelude);
-            double[] evals = simulateEvals(state, prelude, cmd, side, plan, seeds, 0);
+            double[] evals = InitiativePricing.isBaselineEndTurn(state, cmd)
+                    ? InitiativePricing.baselineEvals(seeds.length, baseEval)
+                    : simulateEvals(state, prelude,
+                            InitiativePricing.simulationCommand(cmd), side, plan,
+                            seeds, 0);
             double mean = mean(evals);
             double sd = stdDev(evals, mean);
             double score = (mean - baseEval) - plan.lambda() * priced.capCost()
-                    + varianceK * sd;
+                    + varianceK * sd
+                    + initiative.adjustment(cmd, priced.capCost());
             if (score > bestScore) { bestScore = score; best = cmd; }
         }
         return best;
@@ -367,7 +371,15 @@ public final class SearchTactician {
      * current policy play a bounded number of extra own activations, close
      * the turn through the engine (so storage/turn state are real), and
      * evaluate at the consistent opponent-turn boundary. CAP actually spent
-     * on our turn is priced at lambda; unused CAP has no terminal value.
+     * on our turn is priced at lambda. Unused CAP has no terminal value
+     * except the seize option: a root or continuation that ends the turn
+     * with an attempt collects its exact expectation (simulated as the
+     * plain end of turn, never sampled in four rollouts), a turn closed
+     * by the bound with 1 CAP still in hand collects the reserve value
+     * re-priced on the board it reached, and a turn that spent the last
+     * CAP collects neither. CAP spent is measured before the turn closes,
+     * so a continuation that ends the turn itself is charged for what it
+     * spent just as one closed by the bound is.
      */
     private Map<Command, Double> followTurnValues(GameState state, List<Command> legal,
                                                   Side side, Plan plan,
@@ -379,6 +391,7 @@ public final class SearchTactician {
         for (Command c : legal) {
             if (c instanceof Command.UseCapReduction u) rootReducible.add(u.unitId());
         }
+        InitiativePricing initiative = new InitiativePricing(state, side, plan, weights);
         long seedBase = rng.state() ^ (state.turn() * 0x9E3779B97F4A7C15L);
         double[] sums = new double[roots.size()];
         int[] counts = new int[roots.size()];
@@ -387,15 +400,24 @@ public final class SearchTactician {
             for (int r = 0; r < roots.size(); r++) {
                 if (pastDeadline() && counts[r] > 0) continue;
                 Scored sc = roots.get(r);
+                Command root = sc.candidate().command();
                 GameState copy = state.copyForSimulation();
                 Engine engine = new Engine(copy, new SeededRng(seed));
                 int capStart = engine.state().capAvailable();
+                // Own CAP left when the turn closed, and the seize value
+                // collected at that close; null while the turn is open.
+                Integer capAtClose = null;
+                double seizeValue = 0.0;
                 try {
                     if (cfg("rs.capPrelude", true)) {
                         Command prelude = preludeFor(sc.candidate(), rootReducible);
                         if (prelude != null) engine.submit(prelude);
                     }
-                    engine.submit(sc.candidate().command());
+                    if (root instanceof Command.EndTurn) {
+                        capAtClose = engine.state().capAvailable();
+                        seizeValue = initiative.adjustment(root, 0);
+                    }
+                    engine.submit(InitiativePricing.simulationCommand(root));
                 } catch (RuntimeException e) {
                     continue;
                 }
@@ -423,22 +445,33 @@ public final class SearchTactician {
                                     follow.get(0).candidate(), reducible);
                             if (prelude != null) engine.submit(prelude);
                         }
-                        engine.submit(next);
+                        if (next instanceof Command.EndTurn) {
+                            capAtClose = engine.state().capAvailable();
+                            seizeValue = new InitiativePricing(engine.state(), side,
+                                    plan, weights).adjustment(next, 0);
+                        }
+                        engine.submit(InitiativePricing.simulationCommand(next));
                     } catch (RuntimeException ex) {
                         break;
                     }
                     resolvePendingHeuristic(engine, side, plan, seed + 13 + e, 1);
                     if (next instanceof Command.EndTurn) break;
                 }
-                double ownSpent = 0;
-                if (engine.state().phase() == GameState.Phase.ACTIVATION
+                if (capAtClose == null
+                        && engine.state().phase() == GameState.Phase.ACTIVATION
                         && engine.state().activeSide().equals(side)) {
-                    ownSpent = Math.max(0, capStart - engine.state().capAvailable());
+                    capAtClose = engine.state().capAvailable();
+                    seizeValue = new InitiativePricing(engine.state(), side, plan,
+                            weights).reserveValue();
                     try {
                         engine.submit(new Command.EndTurn());
                     } catch (RuntimeException ignored) { }
+                    resolvePendingHeuristic(engine, side, plan, seed + 29, 2);
                 }
-                sums[r] += eval(engine.state(), side, plan) - plan.lambda() * ownSpent;
+                double ownSpent = capAtClose == null ? 0
+                        : Math.max(0, capStart - capAtClose);
+                sums[r] += eval(engine.state(), side, plan)
+                        - plan.lambda() * ownSpent + seizeValue;
                 counts[r]++;
             }
         }
@@ -455,7 +488,12 @@ public final class SearchTactician {
     /**
      * Scores pruned candidates, best first. Score =
      * (expected eval after - eval now) - lambda * CAP cost
-     * + variance term (desperation seeks variance, ahead/defending avoids).
+     * + variance term (desperation seeks variance, ahead/defending avoids)
+     * + the seize option the candidate collects or leaves behind
+     * (InitiativePricing: a non-terminal end of turn is the zero baseline
+     * plus the attempt's exact expectation, never a sampled roll, and an
+     * activation that spends the last CAP -- after any folded CAP
+     * reduction -- loses the reserve).
      */
     public List<Scored> scoreAll(GameState state, List<Command> legal, Side side,
                                  Plan plan, int samples, int candidateCap,
@@ -476,6 +514,7 @@ public final class SearchTactician {
         double baseEval = eval(state, side, plan);
         long[] sampleSeeds = sampleSeeds(samples, sampleRng);
         double varianceK = varianceCoefficient(plan);
+        InitiativePricing initiative = new InitiativePricing(state, side, plan, weights);
         // Two stages: cheap screen of every candidate, then full samples
         // only for the finalists. Common random numbers within each stage.
         List<Scored> screened = new ArrayList<>();
@@ -485,12 +524,17 @@ public final class SearchTactician {
             int n = candidate.combat() ? Math.min(4, samples) : 2;
             long[] seeds = java.util.Arrays.copyOf(sampleSeeds,
                     Math.min(n, sampleSeeds.length));
-            double[] evals = simulateEvals(state, prelude, candidate.command(),
-                    side, plan, seeds, 0);
+            double[] evals = InitiativePricing.isBaselineEndTurn(state,
+                            candidate.command())
+                    ? InitiativePricing.baselineEvals(seeds.length, baseEval)
+                    : simulateEvals(state, prelude,
+                            InitiativePricing.simulationCommand(candidate.command()),
+                            side, plan, seeds, 0);
             double mean = mean(evals);
             double sd = stdDev(evals, mean);
             double score = (mean - baseEval) - plan.lambda() * priced.capCost()
-                    + varianceK * sd + 0.0005 * priced.prescore();
+                    + varianceK * sd + 0.0005 * priced.prescore()
+                    + initiative.adjustment(candidate.command(), priced.capCost());
             screened.add(new Scored(candidate, score, mean, sd));
             if (System.currentTimeMillis() > deadlineMillis
                     && screened.size() >= 8) break;
@@ -502,11 +546,20 @@ public final class SearchTactician {
         }
         List<Scored> out = new ArrayList<>();
         int finalists = Math.min(10, screened.size());
+        // The best attacks by exact reaction expectation are finalists
+        // however their few screen samples fell (see ReactionPricing).
+        Set<Command> exactCombat = screened.stream()
+                .filter(e -> e.candidate().combat())
+                .sorted(Comparator.comparingDouble(
+                        (Scored e) -> e.candidate().prescore()).reversed())
+                .limit(4).map(e -> e.candidate().command())
+                .collect(java.util.stream.Collectors.toSet());
         for (int i = 0; i < screened.size(); i++) {
             Scored entry = screened.get(i);
             boolean finalist = i < finalists
                     || entry.candidate().command() instanceof Command.EndTurn
-                    || entry.candidate().command() instanceof Command.EscapeUnit;
+                    || entry.candidate().command() instanceof Command.EscapeUnit
+                    || exactCombat.contains(entry.candidate().command());
             if (!finalist) {
                 out.add(entry);
                 continue;
@@ -519,12 +572,17 @@ public final class SearchTactician {
                     : candidate.command() instanceof Command.MoveUnit ? 5 : 3;
             long[] seeds = java.util.Arrays.copyOf(sampleSeeds,
                     Math.min(n, sampleSeeds.length));
-            double[] evals = simulateEvals(state, prelude, candidate.command(),
-                    side, plan, seeds, 0);
+            double[] evals = InitiativePricing.isBaselineEndTurn(state,
+                            candidate.command())
+                    ? InitiativePricing.baselineEvals(seeds.length, baseEval)
+                    : simulateEvals(state, prelude,
+                            InitiativePricing.simulationCommand(candidate.command()),
+                            side, plan, seeds, 0);
             double mean = mean(evals);
             double sd = stdDev(evals, mean);
             double score = (mean - baseEval) - plan.lambda() * priced.capCost()
-                    + varianceK * sd + 0.0005 * priced.prescore();
+                    + varianceK * sd + 0.0005 * priced.prescore()
+                    + initiative.adjustment(candidate.command(), priced.capCost());
             out.add(new Scored(candidate, score, mean, sd));
             if (System.currentTimeMillis() > deadlineMillis) {
                 out.addAll(screened.subList(i + 1, screened.size()));
@@ -574,10 +632,11 @@ public final class SearchTactician {
 
     /**
      * Simulates a command {@code seeds.length} times on copied states with
-     * common random numbers; pending decisions arising inside are resolved
-     * by simulate-and-evaluate for the deciding side (opponent-optimal for
-     * opponent reactions). Returns the evaluation of each resulting state
-     * from {@code side}'s perspective.
+     * common random numbers. Reactions, ambush and retreats are engine
+     * rules, sampled by the simulation dice themselves; the only pending
+     * decisions that can arise are the active side's own, resolved by
+     * simulate-and-evaluate for that side. Returns the evaluation of each
+     * resulting state from {@code side}'s perspective.
      */
     double[] simulateEvals(GameState state, Command command, Side side, Plan plan,
                            long[] seeds, int depth) {
@@ -610,7 +669,12 @@ public final class SearchTactician {
         return evals;
     }
 
-    /** Resolves pending decisions inside a simulation, best option per decider. */
+    /**
+     * Resolves pending decisions inside a simulation. The decider is
+     * always the side whose turn it is -- the opponent is never asked
+     * anything -- but a simulated end of turn can open the next side's
+     * Army Commander replacement, so the decider's own plan is used.
+     */
     void resolvePendingInSimulation(Engine engine, Side perspective, Plan plan,
                                     long seed, int depth) {
         int guard = 0;
@@ -621,7 +685,7 @@ public final class SearchTactician {
             }
             PendingDecision pending = engine.state().pending();
             Side decider = pending.decidingSide();
-            int option = chooseReactionOption(engine.state(), decider,
+            int option = choosePendingOption(engine.state(), decider,
                     decider.equals(perspective) ? plan : planFor(engine.state(), decider),
                     depth == 0 ? 2 : 1, seed + guard * 131L, depth + 1);
             try {
@@ -637,9 +701,9 @@ public final class SearchTactician {
     }
 
     /**
-     * Last-resort reaction resolution once nested search is exhausted:
-     * evaluate each option after one die roll with no further simulation,
-     * then submit the best for the decider.
+     * Last-resort pending resolution once nested search is exhausted:
+     * evaluate each option after one common-random-number sample with no
+     * further simulation, then submit the best for the decider.
      */
     private void resolvePendingShallow(Engine engine, Side perspective, Plan plan,
                                        long seed) {
@@ -658,7 +722,7 @@ public final class SearchTactician {
             double bestScore = -1e18;
             for (int option = 0; option < options; option++) {
                 GameState copy = engine.state().copyForSimulation();
-                Engine sim = new Engine(copy, new SeededRng(seed + option * 7919L + guard));
+                Engine sim = new Engine(copy, new SeededRng(seed + guard));
                 try {
                     sim.submit(new Command.ResolveDecision(option));
                     int g2 = 0;
@@ -678,13 +742,16 @@ public final class SearchTactician {
     }
 
     /**
-     * Reaction policy (plan section 8): simulate each option, evaluate from
-     * the deciding side's perspective, pick the best. Uniform mechanism for
-     * all 11 pending-decision types; type-specific value (withdraw wasting
-     * attacker CAP, ambush option value, leader safety) emerges from the
-     * evaluation + plan biases.
+     * The active side's own pending decision (re-aiming fire after a
+     * defender gave way, advancing after range-1 fire, Army Commander
+     * replacement): simulate each option with common random numbers,
+     * evaluate from the deciding side's perspective, pick the best.
+     * Re-aimed fire provokes no second reaction, so the options differ
+     * only in target and dice. The one cost the evaluation cannot see is
+     * the paid replacement retry -- the current CAP pool is excluded from
+     * it -- so that CAP is charged at the plan's shadow price.
      */
-    public int chooseReactionOption(GameState state, Side decider, Plan plan,
+    public int choosePendingOption(GameState state, Side decider, Plan plan,
                                     int samples, long seedBase, int depth) {
         PendingDecision pending = state.pending();
         if (pending == null) return 0;
@@ -701,43 +768,13 @@ public final class SearchTactician {
                     new Command.ResolveDecision(option), decider, plan, seeds, depth);
             double mean = mean(evals);
             double score = mean + varianceK * stdDev(evals, mean);
-            // Ambush: declining preserves the once-per-turn allowance.
-            if (pending instanceof PendingDecision.AmbushOffer && option == 1) {
-                score += 0.03;
-            }
-            // Leader withdraw: default to withdrawing (casualty checks kill).
-            if (pending instanceof PendingDecision.LeaderWithdrawChoice && option == 0) {
-                score += 0.04;
+            if (pending instanceof PendingDecision.AcReplacement d && d.retry()
+                    && option < d.candidateLeaderIds().size()) {
+                score -= plan.lambda();
             }
             if (score > bestScore) { bestScore = score; best = option; }
         }
         return best;
-    }
-
-    /** Seize-initiative policy: expected value vs declining (plan 5.5). */
-    public Command chooseSeize(GameState state, List<Command> legal, Side side,
-                               Plan plan, int samples) {
-        Command attempt = null, decline = null;
-        for (Command c : legal) {
-            if (c instanceof Command.AttemptSeizeInitiative) attempt = c;
-            if (c instanceof Command.DeclineSeizeInitiative) decline = c;
-        }
-        if (attempt == null) return decline != null ? decline : legal.get(0);
-        if (decline == null) return attempt;
-        long[] seeds = sampleSeeds(samples);
-        double attemptEval = mean(simulateEvals(state, attempt, side, plan, seeds, 0));
-        double declineEval = mean(simulateEvals(state, decline, side, plan, seeds, 0));
-        // Moving first is worth most when a threshold/window is at stake.
-        WinModel.SideAnalysis a = plan.analysis();
-        WinModel.SideAnalysis o = plan.opponentAnalysis();
-        double urgency = 0.04;
-        if (a.hasVpThreshold() && a.vpNeeded() > 0 && a.vpNeeded() <= 2.0) urgency += 0.30;
-        if (o.hasVpThreshold() && o.vpNeeded() > 0 && o.vpNeeded() <= 2.0) urgency += 0.30;
-        if (a.turnsRemaining() <= 3) urgency += 0.18;
-        if (a.desperation() > 0.4) urgency += 0.15;
-        // Stored CAP spent and attempt consumed are already in the eval;
-        // require the urgency premium to clear a small bar.
-        return attemptEval + urgency > declineEval + 0.10 ? attempt : decline;
     }
 
     /** State-local plan cache: never reuse a plan built for a different state. */
@@ -810,6 +847,9 @@ public final class SearchTactician {
                 cost = 1;
             }
             if (command instanceof Command.EndTurn) {
+                // Plain and seize attempt alike, at cap cost 0: the seize
+                // CAP would otherwise be discarded, and InitiativePricing
+                // charges its opportunity cost as the reserve comparison.
                 always.add(new Candidate(command, 0, 0.0, false));
             } else if (command instanceof Command.MoveUnit m) {
                 Unit unit = state.unitById(m.unitId());
@@ -837,27 +877,31 @@ public final class SearchTactician {
                         : s.path().get(s.path().size() - 1);
                 String key = "skirmish:" + s.unitId() + ":" + s.fireFirst()
                         + ":" + dest + ":" + s.targetHex();
-                double pre = combatPrescore(state, s.unitId(), CombatKind.FIRE1,
-                        s.targetHex()) + 0.05;
+                // Priced from the hex the shot is really taken from, at
+                // its real range, against the exact reaction bands.
+                Hex strikeHex = s.fireFirst() ? state.unitById(s.unitId()).hex() : dest;
+                double pre = ReactionPricing.firePrescore(state, s.unitId(),
+                        s.targetHex(), strikeHex) + 0.05;
                 Candidate candidate = new Candidate(command, cost, pre, true);
                 Candidate existing = bestByKey.get(key);
                 if (existing == null || pre > existing.prescore()) {
                     bestByKey.put(key, candidate);
                 }
             } else if (command instanceof Command.Fire f) {
-                int range = HexGrid.distance(state.unitById(f.unitId()).hex(), f.targetHex());
-                double pre = combatPrescore(state, f.unitId(),
-                        CombatKind.fireAtRange(range), f.targetHex());
+                double pre = ReactionPricing.firePrescore(state, f.unitId(),
+                        f.targetHex(), state.unitById(f.unitId()).hex());
                 always.add(new Candidate(command, cost, pre, true));
             } else if (command instanceof Command.CloseCombat c) {
-                double pre = combatPrescore(state, c.unitId(), CombatKind.CLOSE,
-                        c.targetHex()) + 0.12;
+                double pre = ReactionPricing.prescore(state, c.unitId(), CombatKind.CLOSE,
+                        c.targetHex(), state.unitById(c.unitId()).hex()) + 0.12;
                 always.add(new Candidate(command, cost, pre, true));
             } else if (command instanceof Command.Charge c) {
                 Hex dest = c.path().get(c.path().size() - 1);
                 String key = "charge:" + c.unitId() + ":" + c.targetHex() + ":" + dest;
-                double pre = combatPrescore(state, c.unitId(), CombatKind.CHARGE,
-                        c.targetHex()) + 0.15;
+                // From the charge destination: entrenchment hexsides and
+                // the withdraw direction depend on where the charger ends.
+                double pre = ReactionPricing.prescore(state, c.unitId(), CombatKind.CHARGE,
+                        c.targetHex(), dest) + 0.15;
                 Candidate candidate = new Candidate(command, cost, pre, true);
                 Candidate existing = bestByKey.get(key);
                 if (existing == null || pre > existing.prescore()) {
@@ -1032,23 +1076,6 @@ public final class SearchTactician {
             if (nearestEnemy <= 2) pre -= 0.7;
         }
         return pre;
-    }
-
-    /** Exact-expectation prescore from the engine combat preview. */
-    private double combatPrescore(GameState state, int attackerUnitId,
-                                  CombatKind kind, Hex targetHex) {
-        try {
-            Engine engine = new Engine(state, new SeededRng(1));
-            Engine.CombatPreview preview = engine.previewCombat(attackerUnitId, kind,
-                    targetHex);
-            double targetValue = state.aliveUnitsAt(targetHex).stream()
-                    .mapToDouble(u -> 0.4 + u.vp()).max().orElse(0.4);
-            double leaderBonus = state.aliveLeadersAt(targetHex).isEmpty() ? 0 : 0.25;
-            return preview.expectedHits() * 0.55 * targetValue
-                    + preview.probabilityAtLeastOneHit() * 0.18 + leaderBonus;
-        } catch (RuntimeException e) {
-            return 0.05;
-        }
     }
 
     static int nearestEnemyDistance(GameState state, Side side, Hex hex) {

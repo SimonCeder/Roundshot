@@ -14,7 +14,7 @@ unit HU class HORSEMEN move 4
 unit AR class CANNONS move 1
 #
 # Action CAP costs (Actions Table). Eligibility (engine rules, from the
-# same table): Ambush 0 CAP, inactive player only, SK/HU;
+# same table): Ambush 0 CAP and automatic (SK/HU, plus ambush-achieved units);
 # Skirmish SK/Horsemen (GR cannot Skirmish); Charge Horsemen;
 # Close Combat SK/Horsemen at 2 CAP, Infantry (GR/LI/EL) at
 # 3 CAP (per-type override below), Cannons cannot Close Combat at all;
