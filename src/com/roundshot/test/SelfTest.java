@@ -2743,7 +2743,7 @@ public final class SelfTest {
 
     private static void shippedKaliszTests(Path dataDir) throws Exception {
         DataLoader.LoadedData shipped = DataLoader.loadAll(dataDir);
-        checkEq(1, shipped.scenarios().size(), "shipped: 1 scenario (Kalisz)");
+        checkEq(2, shipped.scenarios().size(), "shipped: 2 scenarios (Kalisz, Poltava)");
         ScenarioDef kalisz = shipped.scenarios().get(0);
         check(!kalisz.provisional(), "Kalisz is provisional false");
         checkEq(1, kalisz.baggage().size(), "Kalisz: one baggage train");
@@ -3193,7 +3193,7 @@ public final class SelfTest {
 
         // ---- shipped scenario validates clean
         DataLoader.LoadedData shipped = DataLoader.loadAll(dataDir);
-        checkEq(1, shipped.scenarios().size(), "shipped: 1 scenario (Kalisz)");
+        checkEq(2, shipped.scenarios().size(), "shipped: 2 scenarios (Kalisz, Poltava)");
         check(shipped.scenarios().stream().noneMatch(ScenarioDef::provisional),
                 "shipped: no scenario is provisional");
         DataLoader.ValidationReport report = DataLoader.validate(dataDir);
@@ -4003,8 +4003,9 @@ public final class SelfTest {
         for (ScenarioDef shipped : DataLoader.loadAll(dataDir).scenarios()) {
             checkEq(shipped, DataLoader.parseScenario("rt.scenario", ScenarioWriter.write(shipped)),
                     "writer: shipped " + shipped.name() + " round-trips equal");
-            check(shipped.units().stream().allMatch(u -> u.name() == null),
-                    "names: shipped " + shipped.name() + " left unnamed");
+            check(!shipped.name().equals("Kalisz")
+                            || shipped.units().stream().allMatch(u -> u.name() == null),
+                    "names: Kalisz left unnamed (names not asserted without sources)");
         }
         // The other timeout forms, and an OR group flattened to its lines.
         for (ScenarioDef.TimeoutOutcome outcome : List.of(
