@@ -5,6 +5,7 @@ import com.roundshot.ai.AiDifficulty;
 import com.roundshot.ai.AiHints;
 import com.roundshot.ai.AiWeights;
 import com.roundshot.ai.Evaluator;
+import com.roundshot.ai.ExactThreat;
 import com.roundshot.ai.RoundshotAi;
 import com.roundshot.ai.SearchAi;
 import com.roundshot.ai.PhaseTracker;
@@ -45,6 +46,7 @@ public final class AiSelfTest {
         testEnginePrerequisites(data);
         testHints(data, dataDir);
         testNoInputAiTurn(data);
+        testExactThreat(data);
         testAiLegalityAndDeterminism(data, dataDir);
         System.out.println("AiSelfTest: " + checks + " checks, " + failures
                 + " failure(s)");
@@ -496,5 +498,251 @@ public final class AiSelfTest {
         }
         history.append(engine.state().outcomeDescription());
         return history.toString();
+    }
+
+    /**
+     * Legal exact threat (ExactThreat + Engine.combatOptions) on synthetic
+     * positions: the cases the distance proxy was measured getting wrong.
+     * Shipped charts, so the numbers move only when the game does.
+     */
+    private static void testExactThreat(DataLoader.LoadedData data) {
+        Side red = new Side("RED"), blue = new Side("BLUE");
+        AiWeights w = AiWeights.defaults();
+        java.util.function.Function<String, GameState> stateOf = extra -> new Engine(
+                DataLoader.parseScenario("threat.scenario", """
+                        scenario Threat
+                        turns 16
+                        first RED
+                        side RED baseCap 5
+                        side BLUE baseCap 5
+                        leader RED RedAC rating 2 subordinateRating 1 role ARMY_COMMANDER nationality REDNAT charismatic false at A9
+                        leader BLUE BlueAC rating 2 subordinateRating 1 role ARMY_COMMANDER nationality BLUENAT charismatic false at M1
+                        """ + extra + """
+                        victory RED vp-at-least 11
+                        victory BLUE vp-at-least 11
+                        timeout BLUE
+                        """), data.charts(), new SeededRng(7)).state();
+        java.util.function.ToDoubleFunction<GameState> redThreat =
+                st -> ExactThreat.analyse(st, red, 8, w).total();
+
+        // Clear against entrenchment across the works, behind the works,
+        // and a fort. The proxy gave full cover from every side.
+        String pair = "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n";
+        double clear = redThreat.applyAsDouble(stateOf.apply(pair));
+        double across = redThreat.applyAsDouble(stateOf.apply(
+                "terrain G5 ENTRENCHMENT facing 3\n" + pair));
+        double behind = redThreat.applyAsDouble(stateOf.apply(
+                "terrain G5 ENTRENCHMENT facing 3\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at H5\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n"));
+        double fort = redThreat.applyAsDouble(stateOf.apply(
+                "terrain G5 FORT\n" + pair));
+        check(clear > 0, "exact threat: adjacent infantry threatens, got " + clear);
+        check(across < clear, "exact threat: entrenchment across the works protects ("
+                + across + " < " + clear + ")");
+        check(Math.abs(behind - clear) < 1e-9,
+                "exact threat: entrenchment behind the works is clear ground ("
+                + behind + " vs " + clear + ")");
+        check(fort < across, "exact threat: fort protects more than works ("
+                + fort + " < " + across + ")");
+
+        // 1 MP against full strength: the nearly dead unit is worth far
+        // more to attack, because the VP is actually reachable.
+        double full = redThreat.applyAsDouble(stateOf.apply(
+                "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE EL mp 4 vp 2 nationality BLUENAT at G5\n"));
+        double oneMp = redThreat.applyAsDouble(stateOf.apply(
+                "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE EL mp 1 vp 2 nationality BLUENAT at G5\n"));
+        check(oneMp > full * 2, "exact threat: 1 MP elite threatened far more than "
+                + "full (" + oneMp + " vs " + full + ")");
+
+        // Trapped against withdrawable light horse. At M5 no neighbour is
+        // farther from L5, so giving way cannot become a withdraw.
+        GameState trappedState = stateOf.apply(
+                "unit RED LI mp 4 vp 1 nationality REDNAT at L5\n"
+                + "unit BLUE HU mp 2 vp 1 nationality BLUENAT at M5\n");
+        int huId = trappedState.units().stream()
+                .filter(u -> u.side().equals(blue)).findFirst().orElseThrow().id();
+        check(new Engine(trappedState, new SeededRng(0))
+                        .automaticRetreatDestination(huId, HexGrid.parse("L5")) == null,
+                "exact threat setup: M5 hussar is really trapped");
+        double trapped = redThreat.applyAsDouble(trappedState);
+        double withdrawable = redThreat.applyAsDouble(stateOf.apply(
+                "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE HU mp 2 vp 1 nationality BLUENAT at G5\n"));
+        check(trapped > withdrawable * 2, "exact threat: trapped light horse "
+                + "threatened far more than one that can give way (" + trapped
+                + " vs " + withdrawable + ")");
+
+        // Several attackers, one 1 MP hex: the ceiling is everything in
+        // the hex, however many units can reach it and however much CAP.
+        GameState surrounded = stateOf.apply(
+                "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at H5\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F4\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at G4\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F6\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at G6\n"
+                + "unit RED AR mp 2 vp 1 nationality REDNAT at E5\n"
+                + "unit BLUE EL mp 1 vp 2 nationality BLUENAT at G5\n");
+        com.roundshot.core.Unit elite = surrounded.units().stream()
+                .filter(u -> u.side().equals(blue)).findFirst().orElseThrow();
+        double ceiling = w.material() * Evaluator.unitValue(elite) + 0.45 * elite.vp();
+        ExactThreat.Result capped = ExactThreat.analyse(surrounded, red, 30, w);
+        check(capped.total() <= ceiling + 1e-9, "exact threat: hex ceiling holds ("
+                + capped.total() + " <= " + ceiling + ")");
+        check(capped.total() > oneMp, "exact threat: more attackers still add "
+                + "threat up to the ceiling");
+        check(capped.chosen().stream().map(ExactThreat.Attack::unitId).distinct().count()
+                        == capped.chosen().size(),
+                "exact threat: one action per unit in the greedy");
+
+        // One CAP pool, never spent twice.
+        check(ExactThreat.analyse(surrounded, red, 0, w).total() == 0,
+                "exact threat: no CAP, no threat");
+        ExactThreat.Result oneCap = ExactThreat.analyse(surrounded, red, 1, w);
+        check(oneCap.chosen().size() == 1
+                        && oneCap.chosen().get(0).capCost() <= 1,
+                "exact threat: 1 CAP buys one 1-CAP attack");
+        check(ExactThreat.analyse(surrounded, red, 3, w).chosen().stream()
+                        .mapToInt(ExactThreat.Attack::capCost).sum() <= 3,
+                "exact threat: chosen attacks fit the assumed pool");
+
+        // Nearest target: infantry with an enemy adjacent may not fire at
+        // the one two hexes away; without the adjacent enemy it may.
+        java.util.function.Function<GameState, List<Engine.CombatOption>> options =
+                st -> new Engine(st, new SeededRng(0)).combatOptions(red, 8);
+        List<Engine.CombatOption> screened = options.apply(stateOf.apply(
+                "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n"
+                + "unit BLUE EL mp 4 vp 2 nationality BLUENAT at F3\n"));
+        check(screened.stream().noneMatch(o -> o.kind().isFire()
+                        && o.targetHex().equals(HexGrid.parse("F3"))),
+                "combat options: nearest-target rule screens F3");
+        check(screened.stream().anyMatch(o -> o.kind().isFire()
+                        && o.targetHex().equals(HexGrid.parse("G5"))),
+                "combat options: the adjacent enemy can be fired at");
+        check(options.apply(stateOf.apply(
+                "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE EL mp 4 vp 2 nationality BLUENAT at F3\n")).stream()
+                        .anyMatch(o -> o.kind().isFire()
+                                && o.targetHex().equals(HexGrid.parse("F3"))),
+                "combat options: unscreened, the same fire is legal");
+
+        // Charge reach the distance proxy cannot see, and its limits.
+        check(options.apply(stateOf.apply(
+                "unit RED DR mp 3 vp 1 nationality REDNAT at D5\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n")).stream()
+                        .anyMatch(o -> o.kind() == com.roundshot.core.CombatKind.CHARGE
+                                && o.targetHex().equals(HexGrid.parse("G5"))),
+                "combat options: dragoons charge three hexes away");
+        check(options.apply(stateOf.apply(
+                "unit RED CV mp 3 vp 1 nationality REDNAT at D5\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n")).stream()
+                        .noneMatch(o -> o.kind() == com.roundshot.core.CombatKind.CHARGE),
+                "combat options: charge range 1 does not reach");
+        check(options.apply(stateOf.apply(
+                "unit RED DR mp 3 vp 1 nationality REDNAT at F5\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at G5\n")).stream()
+                        .noneMatch(o -> o.kind() == com.roundshot.core.CombatKind.CHARGE),
+                "combat options: no charge starting adjacent to an enemy");
+
+        // Either side, mid-turn, acted flags ignored: BLUE threatens RED
+        // during RED's turn, which legalCommands() cannot enumerate.
+        GameState contact = stateOf.apply(pair);
+        check(contact.activeSide().equals(red)
+                        && ExactThreat.analyse(contact, blue, 8, w).total() > 0,
+                "exact threat: the inactive side has a priceable next turn");
+
+        // Enumerator equivalence: on a crowded position, combatOptions for
+        // the active side at its real CAP is exactly the Fire/Close/Charge
+        // subset of legalCommands(), deduplicated by striking hex.
+        GameState crowded = stateOf.apply(
+                "terrain G5 ENTRENCHMENT facing 3\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit RED DR mp 3 vp 1 nationality REDNAT at D6\n"
+                + "unit RED AR mp 2 vp 1 nationality REDNAT at E4\n"
+                + "unit RED SK mp 2 vp 1 nationality REDNAT at G4\n"
+                + "unit BLUE EL mp 4 vp 2 nationality BLUENAT at G5\n"
+                + "unit BLUE HU mp 2 vp 1 nationality BLUENAT at H6\n"
+                + "unit BLUE LI mp 4 vp 1 nationality BLUENAT at I5\n");
+        Engine crowdedEngine = new Engine(crowded, new SeededRng(0));
+        java.util.Set<String> mine = new java.util.TreeSet<>(), theirs = new java.util.TreeSet<>();
+        for (Engine.CombatOption o : crowdedEngine.combatOptions(red, crowded.capAvailable())) {
+            mine.add(o.unitId() + "|" + o.kind() + "|" + o.fromHex() + "|"
+                    + o.targetHex() + "|" + o.capCost());
+        }
+        for (Command c : crowdedEngine.legalCommands()) {
+            if (c instanceof Command.Fire f) {
+                var from = crowded.unitById(f.unitId()).hex();
+                theirs.add(f.unitId() + "|"
+                        + com.roundshot.core.CombatKind.fireAtRange(
+                                HexGrid.distance(from, f.targetHex()))
+                        + "|" + from + "|" + f.targetHex() + "|" + crowdedEngine.capCost(c));
+            } else if (c instanceof Command.CloseCombat cc) {
+                theirs.add(cc.unitId() + "|CLOSE|" + crowded.unitById(cc.unitId()).hex()
+                        + "|" + cc.targetHex() + "|" + crowdedEngine.capCost(c));
+            } else if (c instanceof Command.Charge ch) {
+                theirs.add(ch.unitId() + "|CHARGE|" + ch.path().get(ch.path().size() - 1)
+                        + "|" + ch.targetHex() + "|" + crowdedEngine.capCost(c));
+            }
+        }
+        check(!mine.isEmpty() && mine.equals(theirs),
+                "combat options: exactly legalCommands' combat subset, mine="
+                        + mine + " theirs=" + theirs);
+
+        // Purity: pricing a hypothetical turn must not touch the state
+        // it prices (the evaluator calls this on simulated positions).
+        String before = crowded.units().toString() + crowded.capAvailable()
+                + crowded.turn() + crowded.activeSide() + crowded.eventLog().size();
+        ExactThreat.analyse(crowded, blue, 8, w);
+        check(before.equals(crowded.units().toString() + crowded.capAvailable()
+                        + crowded.turn() + crowded.activeSide()
+                        + crowded.eventLog().size()),
+                "exact threat: state untouched by pricing");
+
+        // Determinism.
+        ExactThreat.Result first = ExactThreat.analyse(crowded, red, 8, w);
+        ExactThreat.Result second = ExactThreat.analyse(crowded, red, 8, w);
+        check(first.equals(second), "exact threat: deterministic");
+
+        // Knobs: default is the proxy, bit for bit (golden values taken
+        // from the code before exact threat existed); opponent-only and
+        // both-sides are different evaluations, per player.
+        GameState golden = stateOf.apply(
+                "terrain G5 ENTRENCHMENT facing 3\n"
+                + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
+                + "unit RED CV mp 3 vp 1 nationality REDNAT at E6\n"
+                + "unit BLUE EL mp 4 vp 2 nationality BLUENAT at G5\n"
+                + "unit BLUE AR mp 2 vp 1 nationality BLUENAT at H5\n");
+        Plan redPlan = Plan.build(golden, red, w, AiHints.ForSide.NONE);
+        check(Math.abs(Evaluator.evaluate(golden, red, redPlan, w)
+                        - -3.664142800000) < 1e-9,
+                "exact threat off: proxy evaluation unchanged for RED, got "
+                        + Evaluator.evaluate(golden, red, redPlan, w));
+        Plan bluePlan = Plan.build(golden, blue, w, AiHints.ForSide.NONE);
+        check(Math.abs(Evaluator.evaluate(golden, blue, bluePlan, w)
+                        - 3.466642800000) < 1e-9,
+                "exact threat off: proxy evaluation unchanged for BLUE");
+        check(w.exactThreat() == 0 && w.exactThreatOwn() == 0,
+                "exact threat: default off");
+        AiWeights opponentOnly = w.withOverrides(Map.of("exactThreat", 0.6));
+        AiWeights both = w.withOverrides(Map.of("exactThreat", 0.6, "exactThreatOwn", 0.6));
+        check(opponentOnly.exactThreat() == 0.6 && opponentOnly.exactThreatOwn() == 0
+                        && both.exactThreatOwn() == 0.6
+                        && opponentOnly.asMap().containsKey("exactThreat")
+                        && java.util.Arrays.asList(AiWeights.KEYS).contains("exactThreatOwn"),
+                "exact threat: per-player weight keys round-trip");
+        double proxy = Evaluator.evaluate(golden, red, redPlan, w);
+        double opp = Evaluator.evaluate(golden, red, redPlan, opponentOnly);
+        double bothEval = Evaluator.evaluate(golden, red, redPlan, both);
+        check(opp != proxy && bothEval != opp,
+                "exact threat: opponent-only and both-sides really differ ("
+                        + proxy + ", " + opp + ", " + bothEval + ")");
+        check(Math.abs((bothEval - opp)
+                        - 0.6 * ExactThreat.threat(golden, red, both)) < 1e-9,
+                "exact threat: own knob adds exactly the own threat term");
     }
 }

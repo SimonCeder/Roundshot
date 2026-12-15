@@ -98,9 +98,25 @@ public final class Evaluator {
         }
 
         // --- material + position + cohesion + threat, both sides ---
+        // Legal exact threat (ExactThreat) replaces the distance proxy in
+        // sideTerms when either exact knob is set; with both at 0, the
+        // default, this is exactly the proxy evaluation it always was.
+        // The opponent's threat is the one that lands next, so it has its
+        // own weight: exactThreatOwn at 0 prices only that (half the
+        // latency, and no double count of attacks the simulation's own
+        // combat candidates already price), equal weights price both.
+        boolean exact = w.exactThreat() != 0 || w.exactThreatOwn() != 0;
         Context ctx = Context.of(state);
-        eval += sideTerms(state, side, opponent, plan, w, a, ctx);
-        eval -= sideTerms(state, opponent, side, null, w, o, ctx);
+        eval += sideTerms(state, side, opponent, plan, w, a, ctx, exact);
+        eval -= sideTerms(state, opponent, side, null, w, o, ctx, exact);
+        if (exact) {
+            if (w.exactThreat() != 0) {
+                eval -= w.exactThreat() * ExactThreat.threat(state, opponent, w);
+            }
+            if (w.exactThreatOwn() != 0) {
+                eval += w.exactThreatOwn() * ExactThreat.threat(state, side, w);
+            }
+        }
 
         // --- leaders ---
         eval += w.leader() * (leaderTerms(state, side, opponent, a, ctx)
@@ -183,7 +199,8 @@ public final class Evaluator {
 
     private static double sideTerms(GameState state, Side side, Side opponent,
                                     Plan plan, AiWeights w,
-                                    WinModel.SideAnalysis analysis, Context ctx) {
+                                    WinModel.SideAnalysis analysis, Context ctx,
+                                    boolean exactThreat) {
         double term = 0;
         List<Unit> own = new java.util.ArrayList<>();
         List<Unit> enemy = new java.util.ArrayList<>();
@@ -251,7 +268,8 @@ public final class Evaluator {
 
             // Exposure: expected loss next enemy turn (distance-based proxy
             // for fire/charge reach; exact combat is priced in simulation).
-            if (nearestEnemy <= 3 && !enemy.isEmpty()) {
+            // Skipped when the legal exact-threat term replaces it.
+            if (!exactThreat && nearestEnemy <= 3 && !enemy.isEmpty()) {
                 double reach = nearestEnemy == 1 ? 0.30
                         : nearestEnemy == 2 ? 0.16 : 0.08;
                 double fragility = 1.15 - 0.5 * ((double) u.mp() / u.startMp());
@@ -326,6 +344,13 @@ public final class Evaluator {
 
     /** Unit value: VP at stake, MP fraction, type premium (plan 7.2). */
     public static double unitValue(Unit u) {
+        return unitValueAtMp(u, u.mp());
+    }
+
+    /** As {@link #unitValue} at a hypothetical MP (0 = eliminated), for
+     *  pricing expected damage without mutating the unit. */
+    public static double unitValueAtMp(Unit u, int mp) {
+        if (mp <= 0) return 0;
         double premium = switch (u.type()) {
             case AR -> 0.26;
             case EL -> 0.20;
@@ -334,7 +359,7 @@ public final class Evaluator {
             case SK -> 0.08;
             default -> 0.04;
         };
-        return u.vp() * (0.35 + 0.65 * ((double) u.mp() / u.startMp())) + premium;
+        return u.vp() * (0.35 + 0.65 * ((double) mp / u.startMp())) + premium;
     }
 
     private static double leaderTerms(GameState state, Side side, Side opponent,

@@ -25,7 +25,15 @@ public record AiWeights(
         double riskAversion,  // variance penalty when ahead / defending
         double desperation,   // variance seeking when behind (play to win)
         double replyBlend,    // Hard: weight on opponent-reply score vs greedy
-        double initiative) {  // value of acting first next turn (seize pricing)
+        double initiative,    // value of acting first next turn (seize pricing)
+        double exactThreat,   // legal next-turn threat replacing the exposure proxy:
+                              // weight on the OPPONENT's threat (0 = proxy, the default)
+        double exactThreatOwn) { // weight on this side's OWN legal threat; 0 = opponent
+                              // threat only (half the latency, no double count of
+                              // attacks the simulation already prices). Both-sides
+                              // is exactThreat=exactThreatOwn. Per player, so
+                              // --weights-a/--weights-b A/B it cleanly; no system
+                              // property is involved.
 
     public static AiWeights defaults() {
         return new AiWeights(
@@ -41,14 +49,18 @@ public record AiWeights(
                 0.12,  // riskAversion
                 0.55,  // desperation
                 0.50,  // replyBlend (centred pooled reply estimator; screened 0.30/0.50/0.70)
-                1.00); // initiative (scales InitiativePricing; unvalidated, no tuning run yet)
+                1.00,  // initiative (scales InitiativePricing; unvalidated, no tuning run yet)
+                0.00,  // exactThreat: off until a validated win (docs/AI_RESULTS.md);
+                       // 0.5-0.7 is the tuning start the diagnostic supports, since
+                       // capped legal threat overestimates chosen attacks ~1.35x
+                0.00); // exactThreatOwn: opponent threat only unless set
     }
 
     /** Field names in declaration order, for tuning tools and docs. */
     public static final String[] KEYS = {
             "pace", "material", "leader", "position", "cohesion", "cap",
             "objective", "threat", "lambdaBase", "riskAversion", "desperation",
-            "replyBlend", "initiative"};
+            "replyBlend", "initiative", "exactThreat", "exactThreatOwn"};
 
     public Map<String, Double> asMap() {
         Map<String, Double> m = new LinkedHashMap<>();
@@ -57,7 +69,8 @@ public record AiWeights(
         m.put("objective", objective); m.put("threat", threat);
         m.put("lambdaBase", lambdaBase); m.put("riskAversion", riskAversion);
         m.put("desperation", desperation); m.put("replyBlend", replyBlend);
-        m.put("initiative", initiative);
+        m.put("initiative", initiative); m.put("exactThreat", exactThreat);
+        m.put("exactThreatOwn", exactThreatOwn);
         return m;
     }
 
@@ -73,7 +86,8 @@ public record AiWeights(
         return new AiWeights(m.get("pace"), m.get("material"), m.get("leader"),
                 m.get("position"), m.get("cohesion"), m.get("cap"), m.get("objective"),
                 m.get("threat"), m.get("lambdaBase"), m.get("riskAversion"),
-                m.get("desperation"), m.get("replyBlend"), m.get("initiative"));
+                m.get("desperation"), m.get("replyBlend"), m.get("initiative"),
+                m.get("exactThreat"), m.get("exactThreatOwn"));
     }
 
     /** Loads {@code key=value} lines ({@code #} comments) over the defaults. */

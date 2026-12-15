@@ -249,6 +249,153 @@ public final class Engine {
         }
     }
 
+    // ------------------------------------------- combat-only enumeration
+
+    /**
+     * One attack a side could declare at the start of a turn of its own:
+     * the acting unit, the dice-pool kind, the hex it strikes from (the
+     * end of the approach for a charge, its own hex otherwise), the target
+     * hex and the CAP cost. Path identity beyond the striking hex is not
+     * kept, because it does not change the pool.
+     */
+    public record CombatOption(int unitId, CombatKind kind, Hex fromHex,
+                               Hex targetHex, int capCost) {}
+
+    /**
+     * Every Fire / Close Combat / Charge {@code side} could declare if a
+     * turn of its own started in this position with {@code assumedCap} CAP,
+     * validated directly against the same rules the real commands face
+     * (LOS, nearest target, chart cells, fortified city, immobility,
+     * stacking, stop terrain, impassable crossings, trait cost overrides)
+     * -- no trial copies, and unlike {@link #legalCommands()} it works for
+     * either side at any moment, which is what an AI pricing the
+     * opponent's next turn needs.
+     *
+     * <p>Turn-start assumptions, all of them what {@code startSideTurn}
+     * would actually do: acted flags are ignored, no CAP reduction is
+     * declared, and an option is listed when its own cost fits
+     * {@code assumedCap} (sharing one pool between options is the
+     * caller's problem). The current turn number still governs scenario
+     * immobility, so a unit immobile through this turn stays immobile in
+     * the hypothetical turn even when that turn would really be the next
+     * game turn. Skirmish is deliberately absent: in sampled AI games it
+     * carried about 3.5% of legal threat damage, against Fire 60%,
+     * Charge 23% and Close 13%, and its move-then-fire form is the
+     * expensive one to enumerate. Options whose chart or trait values are
+     * unknown are skipped, as in {@link #legalCommands()}; a blank battle
+     * cell for Close/Charge is left for the caller's pricing to reject,
+     * again as {@code legalCommands()} leaves it.
+     */
+    public List<CombatOption> combatOptions(Side side, double assumedCap) {
+        List<CombatOption> out = new ArrayList<>();
+        if (state.phase() == GameState.Phase.GAME_OVER || assumedCap <= 0) return out;
+        List<Unit> units = state.units();
+        List<Hex> enemyHexes = null; // built lazily: only chargers need it
+        for (Unit u : units) {
+            if (!u.alive() || !u.side().equals(side)) continue;
+            try {
+                int fireCost = effectiveCost("FIRE", u, false);
+                if (fireCost <= assumedCap) {
+                    for (Hex target : legalFireTargets(u)) {
+                        out.add(new CombatOption(u.id(),
+                                CombatKind.fireAtRange(HexGrid.distance(u.hex(), target)),
+                                u.hex(), target, fireCost));
+                    }
+                }
+            } catch (Exceptions.UnknownDataException ignored) { }
+            try {
+                if (u.unitClass() != UnitClass.CANNONS) {
+                    int closeCost = effectiveCost("CLOSE", u, false);
+                    if (closeCost <= assumedCap) {
+                        for (Hex n : HexGrid.neighbors(u.hex())) {
+                            if (hasEnemyAt(units, n, side)
+                                    && !fortifiedAgainstCloseOrCharge(n)) {
+                                out.add(new CombatOption(u.id(), CombatKind.CLOSE,
+                                        u.hex(), n, closeCost));
+                            }
+                        }
+                    }
+                }
+            } catch (Exceptions.UnknownDataException ignored) { }
+            try {
+                Integer chargeRange = state.charts().chargeRangeOrNull(u.type());
+                if (chargeRange != null && chargeRange >= 1 && chargeRange <= 5
+                        && u.unitClass() == UnitClass.HORSEMEN && !immobile(u)) {
+                    int chargeCost = effectiveCost("CHARGE", u, false);
+                    if (chargeCost <= assumedCap) {
+                        if (enemyHexes == null) enemyHexes = enemyHexes(side);
+                        addChargeOptions(u, chargeRange, chargeCost, units,
+                                enemyHexes, out);
+                    }
+                }
+            } catch (Exceptions.UnknownDataException ignored) { }
+        }
+        return out;
+    }
+
+    private static boolean hasEnemyAt(List<Unit> units, Hex hex, Side side) {
+        for (Unit u : units) {
+            if (u.alive() && !u.side().equals(side) && u.hex().equals(hex)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Charge options for one horseman, by direct validation instead of the
+     * trial copies {@link #legalCommands()} uses: the charger may not start
+     * adjacent to an enemy, needs line of sight to the target from where
+     * it stands, and must have a simple path of 1..chargeRange legal steps
+     * (crossing, stacking; stop terrain only as the final hex) ending
+     * adjacent to the target. The depth-first walk prunes illegal steps as
+     * it goes and never expands past stop terrain, so it stays tiny at the
+     * shipped charge ranges. One option per (target, striking hex).
+     */
+    private void addChargeOptions(Unit u, int chargeRange, int cost,
+                                  List<Unit> units, List<Hex> enemyHexes,
+                                  List<CombatOption> out) {
+        for (Hex n : HexGrid.neighbors(u.hex())) {
+            if (hasEnemyAt(units, n, u.side())) return; // starts adjacent to an enemy
+        }
+        List<Hex> targets = new ArrayList<>();
+        for (Hex target : enemyHexes) {
+            if (HexGrid.distance(u.hex(), target) <= chargeRange + 1
+                    && !fortifiedAgainstCloseOrCharge(target)
+                    && hasLineOfSight(u.hex(), target)) {
+                targets.add(target);
+            }
+        }
+        if (targets.isEmpty()) return;
+        // Striking hexes reachable by a legal simple path.
+        List<Hex> ends = new ArrayList<>();
+        List<Hex> path = new ArrayList<>();
+        chargeWalk(u, u.hex(), u.impassableEntryHex(), chargeRange, path, ends);
+        for (Hex target : targets) {
+            for (Hex end : ends) {
+                if (HexGrid.adjacent(end, target)) {
+                    out.add(new CombatOption(u.id(), CombatKind.CHARGE, end,
+                            target, cost));
+                }
+            }
+        }
+    }
+
+    private void chargeWalk(Unit u, Hex at, Hex entryHex, int stepsLeft,
+                            List<Hex> path, List<Hex> ends) {
+        if (stepsLeft == 0) return;
+        for (Hex step : HexGrid.neighbors(at)) {
+            if (step.equals(u.hex()) || path.contains(step)) continue;
+            if (crossingProblem(at, entryHex, step) != null) continue;
+            if (stackingProblem(u, step, occupantsExcept(step, u)) != null) continue;
+            if (!ends.contains(step)) ends.add(step);
+            // Stop terrain may end a charge path but never be charged through.
+            if (stopsMovementFor(u, step, at)) continue;
+            path.add(step);
+            chargeWalk(u, step, entryAfterStep(at, entryHex, step),
+                    stepsLeft - 1, path, ends);
+            path.remove(path.size() - 1);
+        }
+    }
+
     // ------------------------------------------------------- turn / CAP flow
 
     /** CAP bonus for a D6 roll: 1->+1, 2-4->+2, 5-6->+3. */
@@ -505,7 +652,14 @@ public final class Engine {
     /** One active SSR effect line together with its scenario assignment. */
     private record SsrEffect(ScenarioDef.SsrAssignment assignment, ChartData.SsrDef def) {}
 
+    /** Scenario assignments and charts are immutable, so a side's active
+     *  effects never change under an engine; previewing a dozen combat
+     *  pools (the AI's threat pricing) should not rescan them each time. */
+    private final Map<Side, List<SsrEffect>> ssrEffectsBySide = new HashMap<>();
+
     private List<SsrEffect> ssrEffects(Side side) {
+        List<SsrEffect> cached = ssrEffectsBySide.get(side);
+        if (cached != null) return cached;
         List<SsrEffect> out = new ArrayList<>();
         for (ScenarioDef.SsrAssignment a : state.scenario().ssrAssignments()) {
             if (!a.side().equals(side) || !a.active()) continue;
@@ -513,6 +667,7 @@ public final class Engine {
             if (effects.isEmpty()) throw new Exceptions.UnknownDataException("Undefined SSR: " + a.name());
             for (ChartData.SsrDef def : effects) out.add(new SsrEffect(a, def));
         }
+        ssrEffectsBySide.put(side, out);
         return out;
     }
 
@@ -810,6 +965,10 @@ public final class Engine {
     }
 
     private int effectiveCost(String action, Unit unit) {
+        return effectiveCost(action, unit, true);
+    }
+
+    private int effectiveCost(String action, Unit unit, boolean declaredReduction) {
         // CAP cost may depend on unit type (Close Combat: 3 for GR/Infantry, else 2).
         int cost = unit == null
                 ? state.charts().requireActionCap(action)
@@ -836,7 +995,7 @@ public final class Engine {
                 }
             }
         }
-        if (unit != null && state.capReductionUnitId() != null && state.capReductionUnitId() == unit.id()) {
+        if (declaredReduction && unit != null && state.capReductionUnitId() != null && state.capReductionUnitId() == unit.id()) {
             cost = Math.max(0, cost - 1);
         }
         return cost;
