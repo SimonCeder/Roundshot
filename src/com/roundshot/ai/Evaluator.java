@@ -112,6 +112,7 @@ public final class Evaluator {
         // --- plan objective biases (own side only) ---
         if (plan != null && !plan.generic()) {
             eval += w.objective() * objectiveTerms(state, side, plan, ctx);
+            eval += w.objective() * requiredHexTerm(state, side, a);
         }
         return eval;
     }
@@ -266,13 +267,25 @@ public final class Evaluator {
                     && analysis.isAttackerLike()) {
                 Plan.Role role = plan.roleOf(u.id());
                 int d = plan.distanceToMainEffort(u.hex());
+                // Distance in activations, not hexes. A hex gradient pays
+                // a horseman three to four times what it pays formed
+                // infantry for the same 1 CAP (movement 3-4 against 1),
+                // so in a scarce CAP pool the cavalry won every auction
+                // and the infantry never started the march it needed the
+                // most turns for (Poltava 2026-12-15: several infantry
+                // moves scored below ending the turn, 2.8-3.9 CAP a turn
+                // went unspent, the mean infantry distance to the camp
+                // centre moved 6.4 to 5.5 hexes in a whole game). One
+                // activation now buys about one activation of distance
+                // whoever spends it; coefficients keep a full cavalry
+                // move worth roughly what it was.
                 double pull = switch (role) {
-                    case MAIN_EFFORT -> 0.085;
-                    case SUPPORT -> 0.045;
+                    case MAIN_EFFORT -> 0.20;
+                    case SUPPORT -> 0.06; // guns fire from where they stand
                     case ESCORT -> 0.0; // exit gradient below governs
-                    default -> 0.055;
+                    default -> 0.13;
                 };
-                term -= w.position() * pull * Math.min(d, 9)
+                term -= w.position() * pull * Math.min(activations(state, u, d), 9)
                         * (0.85 + 0.15 * plan.aggression());
             } else if (analysis.isAttackerLike() && u.unitClass() != UnitClass.CANNONS) {
                 term -= w.position() * 0.040 * Math.min(nearestEnemy, 7);
@@ -384,6 +397,51 @@ public final class Evaluator {
                 : Math.max(0, ac.rating() - state.seizeAttemptsUsed(side));
         term += SEIZE_ATTEMPT_EVAL * seizeLeft;
         return term;
+    }
+
+    /**
+     * Hex distance as the activations this unit needs to cover it
+     * (movement allowance only; stop terrain and stacking are left to
+     * the simulation, which plays the real move).
+     */
+    static double activations(GameState state, Unit u, int hexDistance) {
+        Integer allowance = state.charts().movementOrNull(u.type());
+        return (double) hexDistance / Math.max(1, allowance == null ? 1 : allowance);
+    }
+
+    /**
+     * A hex a victory-all group requires, priced as mass on the way
+     * there rather than as a binary held/not-held bonus. The binary term
+     * alone is invisible to a search a few activations deep: nothing
+     * paid for the six infantry marches before the assault, and the
+     * nearest unit "covering" the hex must not end the gradient for the
+     * rest of the army, so every unit keeps its own distance term.
+     * Formed infantry counts most because it is what can take and keep
+     * ground -- horsemen and light troops may give way before combat in
+     * the reaction table, formed infantry never does. Urgency rises
+     * with the clock, and holding the hex pays on top of the distance
+     * terms so the term stays continuous.
+     */
+    private static double requiredHexTerm(GameState state, Side side,
+                                          WinModel.SideAnalysis a) {
+        Hex hex = a.holdHex();
+        if (hex == null || Double.isNaN(a.holdHexVpThreshold())) return 0;
+        double urgency = 0.80 + 0.70 * a.timeFraction();
+        double term = 0;
+        for (Unit u : state.units()) {
+            if (!u.alive() || !u.side().equals(side)) continue;
+            double holding = switch (u.unitClass()) {
+                case INFANTRY -> 1.0;
+                case LIGHT_FOOTMEN -> 0.65;
+                case HORSEMEN -> 0.45;
+                case CANNONS -> 0.30;
+            };
+            holding *= 0.55 + 0.45 * ((double) u.mp() / u.startMp());
+            term -= 0.13 * holding
+                    * Math.min(activations(state, u, dist(u.hex(), hex)), 9);
+        }
+        if (WinModel.holdsHex(state, side, hex)) term += 0.9;
+        return urgency * term;
     }
 
     private static double objectiveTerms(GameState state, Side side, Plan plan,

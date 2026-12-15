@@ -4,6 +4,7 @@ import com.roundshot.ai.AiBench;
 import com.roundshot.ai.AiDifficulty;
 import com.roundshot.ai.AiHints;
 import com.roundshot.ai.AiWeights;
+import com.roundshot.ai.Evaluator;
 import com.roundshot.ai.RoundshotAi;
 import com.roundshot.ai.SearchAi;
 import com.roundshot.ai.PhaseTracker;
@@ -40,6 +41,7 @@ public final class AiSelfTest {
         Path dataDir = args.length > 0 ? Path.of(args[0]) : Path.of("data");
         DataLoader.LoadedData data = DataLoader.loadAll(dataDir);
         testClassification(data);
+        testVictoryGroups(data);
         testEnginePrerequisites(data);
         testHints(data, dataDir);
         testNoInputAiTurn(data);
@@ -111,6 +113,81 @@ public final class AiSelfTest {
                         + " got " + a.vpThreshold());
     }
 
+    /**
+     * Victory groups are OR-ed and victory-all conjuncts are real: a
+     * conditional VP threshold must never become the plain threshold
+     * while its hex is enemy-held, the required hex must pull every
+     * unit (not only the nearest), and taking it must make the
+     * conditional threshold live. Synthetic, so scenario retuning
+     * cannot silently untest the bug this locks in.
+     */
+    private static void testVictoryGroups(DataLoader.LoadedData data) {
+        String template = """
+                scenario Coup
+                turns 16
+                first RED
+                side RED baseCap 5
+                side BLUE baseCap 2
+                leader RED RedAC rating 2 subordinateRating 1 role ARMY_COMMANDER nationality REDNAT charismatic false at A9
+                leader BLUE BlueAC rating 2 subordinateRating 1 role ARMY_COMMANDER nationality BLUENAT charismatic false at M1
+                vphex H2 2
+                unit RED LI mp 3 vp 1 nationality REDNAT at INFHEX
+                unit RED CV mp 3 vp 1 nationality REDNAT at H4
+                BLUEUNIT
+                victory-all RED hold-hex H2
+                victory-all RED vp-at-least 4
+                victory RED vp-at-least 9
+                victory BLUE vp-at-least 11
+                timeout BLUE
+                """;
+        Side red = new Side("RED");
+        java.util.function.Function<String[], GameState> stateOf = parts ->
+                new Engine(DataLoader.parseScenario("coup.scenario",
+                        template.replace("INFHEX", parts[0])
+                                .replace("BLUEUNIT", parts[1])),
+                        data.charts(), new SeededRng(7)).state();
+        String blueOnHex = "unit BLUE EL mp 4 vp 2 nationality BLUENAT at H2";
+
+        GameState far = stateOf.apply(new String[]{"H8", blueOnHex});
+        WinModel.SideAnalysis a = WinModel.analyse(far, red);
+        check(a.vpThreshold() == 9.0,
+                "conditional 4 VP is not the plain threshold, got " + a.vpThreshold());
+        check(a.holdHexVpThreshold() == 4.0
+                        && HexGrid.parse("H2").equals(a.holdHex()),
+                "hold-hex conjunct kept apart: H2 with 4 VP");
+        check(Math.abs(a.paceRequired() - 9.0 / 16) < 1e-9,
+                "pace runs on the standalone threshold: " + a.paceRequired());
+        Plan farPlan = Plan.build(far, red, AiWeights.defaults(), AiHints.ForSide.NONE);
+        check(farPlan.oneLiner().contains("or hold H2 with 4.0 VP"),
+                "one-liner shows both win paths: " + farPlan.oneLiner());
+
+        // The cavalry is already near H2 in both states; the infantry
+        // must still have a gradient of its own.
+        GameState nearer = stateOf.apply(new String[]{"H6", blueOnHex});
+        Plan nearerPlan = Plan.build(nearer, red, AiWeights.defaults(),
+                AiHints.ForSide.NONE);
+        check(Evaluator.evaluate(nearer, red, nearerPlan, AiWeights.defaults())
+                        > Evaluator.evaluate(far, red, farPlan, AiWeights.defaults()),
+                "required hex pulls the infantry too, not only the nearest unit");
+
+        // Holding the hex makes the conditional threshold the live one.
+        GameState held = stateOf.apply(new String[]{"H2",
+                "unit BLUE EL mp 4 vp 2 nationality BLUENAT at M5"});
+        check(WinModel.analyse(held, red).vpThreshold() == 4.0,
+                "held hex: conditional threshold live");
+        check(WinModel.refreshLight(a, held).vpThreshold() == 4.0,
+                "refresh inside a simulation sees the hex taken");
+
+        // A single hint hex anchors the march; it is not demoted to a
+        // sector-score bias.
+        AiHints.ForSide oneHex = new AiHints.ForSide(1.3, 1.0, 1.0,
+                List.of(HexGrid.parse("H2")), List.of(), List.of(), null, null, "",
+                List.of(), null);
+        check(Plan.build(far, red, AiWeights.defaults(), oneHex)
+                        .mainEffortHexes().equals(java.util.Set.of(HexGrid.parse("H2"))),
+                "single main-effort hint hex is the distance anchor");
+    }
+
     private static void testEnginePrerequisites(DataLoader.LoadedData data) {
         ScenarioDef kalisz = scenario(data, "Kalisz");
         Engine engine = new Engine(kalisz, data.charts(), new SeededRng(11));
@@ -158,7 +235,14 @@ public final class AiSelfTest {
         check(hints.forSide("Kalisz", new Side("COALITION")) == AiHints.ForSide.NONE,
                 "no shipped hints: Kalisz gets auto-derived defaults");
         check(!hints.hasHistoricalPlan("Kalisz", scenario(data, "Kalisz").sides()),
-                "no historical plan shipped (toggle no-ops)");
+                "Kalisz ships no historical plan (toggle no-ops)");
+        check(hints.hasHistoricalPlan("Poltava", scenario(data, "Poltava").sides()),
+                "Poltava ships a historical phase plan (toggle enabled)");
+        check(hints.forSide("Poltava", new Side("SWEDEN")).phases().stream()
+                        .filter(ph -> !ph.fallback())
+                        .allMatch(ph -> ph.maxLossVp() != null
+                                && (ph.deadlineTurn() != null || ph.untilTurn() != null)),
+                "every Poltava phase is time-boxed with a loss budget");
         AiHints.ForSide unknown = hints.forSide("No_Such_Scenario", new Side("X"));
         check(unknown == AiHints.ForSide.NONE,
                 "unknown scenario gets auto-derived defaults");

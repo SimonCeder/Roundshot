@@ -41,8 +41,12 @@ public final class WinModel {
     public enum TimeoutPolarity { ME, OPPONENT, BOTH_LOSE, DRAW, ME_IF_LEADER_ALIVE }
 
     /**
-     * @param vpThreshold   VP needed to win, or NaN when the side has no
-     *                      VP-at-least condition in any victory group
+     * @param vpThreshold   VP that wins on its own in the current state
+     *                      (a plain group, or a victory-all group whose
+     *                      other conditions already hold); when every VP
+     *                      condition has an unmet conjunct, the lowest of
+     *                      them, so pace still has a target. NaN when the
+     *                      side has no VP-at-least condition at all
      * @param vpPool        VP still obtainable: surviving enemy units/leaders/
      *                      baggage + conditional hex VP not yet held
      * @param paceRequired  VP per own turn needed from now to reach the
@@ -55,6 +59,14 @@ public final class WinModel {
      *                      small, protected leader dead, escapers gone)
      * @param desperation   0..1 endgame pressure to seek variance: high when
      *                      projected to lose/both-lose on the clock
+     * @param holdHexVpThreshold VP that wins only together with holding
+     *                      {@code holdHex} (a victory-all conjunct), or NaN.
+     *                      Deliberately separate from {@code vpThreshold}:
+     *                      folding a conditional threshold into the plain
+     *                      one told the AI the VP race was already won
+     *                      while the required hex was still enemy-held
+     *                      (diagnosed on Poltava 2026-12-15: "needs 0.0 in
+     *                      11 turns" at 4 VP without the camp centre)
      */
     public record SideAnalysis(
             Side side,
@@ -80,7 +92,8 @@ public final class WinModel {
             boolean hasVictoryPath,
             boolean winPathAlive,
             double expectedCapPerTurn,
-            double desperation) {
+            double desperation,
+            double holdHexVpThreshold) {
 
         public boolean hasVpThreshold() { return !Double.isNaN(vpThreshold); }
 
@@ -100,7 +113,9 @@ public final class WinModel {
         Side opponent = scenario.otherSide(side);
 
         // --- victory conditions for this side (all groups) ---
-        double vpThreshold = Double.NaN;
+        // VP thresholds are resolved group by group below: groups are
+        // OR-ed and victory-all conjuncts are real, so the lowest VP
+        // number anywhere is not necessarily a way to win.
         String protectedLeader = null, huntLeader = null;
         int escapeQuota = 0;
         UnitType escapeType = null;
@@ -111,10 +126,7 @@ public final class WinModel {
             if (!group.side().equals(side) || group.conditions().isEmpty()) continue;
             hasVictoryPath = true;
             for (ScenarioDef.VictoryCondition c : group.conditions()) {
-                if (c instanceof ScenarioDef.VictoryCondition.VpAtLeast v) {
-                    vpThreshold = Double.isNaN(vpThreshold) ? v.vp()
-                            : Math.min(vpThreshold, v.vp());
-                } else if (c instanceof ScenarioDef.VictoryCondition.LeaderAlive v) {
+                if (c instanceof ScenarioDef.VictoryCondition.LeaderAlive v) {
                     protectedLeader = v.leaderName();
                 } else if (c instanceof ScenarioDef.VictoryCondition.EliminateLeader v) {
                     huntLeader = v.leaderName();
@@ -128,6 +140,9 @@ public final class WinModel {
                 }
             }
         }
+        VpPaths vpPaths = vpPaths(state, side);
+        double vpThreshold = vpPaths.effective();
+        double holdHexVpThreshold = vpPaths.holdHexVp();
         // If the enemy wins by eliminating one of my leaders, protecting
         // him is my objective even without a leader-alive conjunct
         // (one side hunts a leader, the other protects him).
@@ -317,13 +332,17 @@ public final class WinModel {
             }
         }
         if (!winPathAlive && clockLoses) desperation = Math.max(desperation, 0.5);
+        if (clockLoses) {
+            desperation = Math.max(desperation, holdHexPressure(state, side,
+                    holdHex, holdHexVpThreshold, vpNow, timeFraction));
+        }
 
         return new SideAnalysis(side, archetype, Set.copyOf(tags), timeout,
                 vpThreshold, vpNow, vpNeeded, vpPool, paceRequired, paceDelta,
                 progress, turnsRemaining, timeFraction, protectedLeader, huntLeader,
                 escapeQuota, escapeType, scenario.exitHexesFor(side), holdHex,
                 annihilateSide, hasVictoryPath, winPathAlive, expectedCap,
-                desperation);
+                desperation, holdHexVpThreshold);
     }
 
     /**
@@ -335,23 +354,30 @@ public final class WinModel {
         double vpNow = state.totalVp(a.side());
         int turnsRemaining = Math.max(1,
                 state.scenario().turns() - state.turn() + 1);
-        if (vpNow == a.vpNow() && turnsRemaining == a.turnsRemaining()) return a;
-        double vpNeeded = a.hasVpThreshold()
-                ? Math.max(0, a.vpThreshold() - vpNow) : 0;
+        // The effective threshold can change inside a simulation: taking
+        // a required hex makes its conditional VP threshold the live one,
+        // losing it again restores the standalone threshold. Victory
+        // groups are few, so resolving them here stays cheap.
+        VpPaths paths = vpPaths(state, a.side());
+        double vpThreshold = paths.effective();
+        if (vpNow == a.vpNow() && turnsRemaining == a.turnsRemaining()
+                && Double.compare(vpThreshold, a.vpThreshold()) == 0) return a;
+        boolean hasThreshold = !Double.isNaN(vpThreshold);
+        double vpNeeded = hasThreshold ? Math.max(0, vpThreshold - vpNow) : 0;
         double timeFraction = Math.min(1.0, (double) (state.turn() - 1)
                 / Math.max(1, state.scenario().turns()));
         double paceRequired = vpNeeded <= 0 ? 0 : vpNeeded / turnsRemaining;
-        double paceDelta = a.hasVpThreshold()
-                ? vpNow - a.vpThreshold() * timeFraction : 0;
-        double progress = a.hasVpThreshold() && a.vpThreshold() > 0
-                ? Math.min(1.0, vpNow / a.vpThreshold()) : a.progress();
+        double paceDelta = hasThreshold
+                ? vpNow - vpThreshold * timeFraction : 0;
+        double progress = hasThreshold && vpThreshold > 0
+                ? Math.min(1.0, vpNow / vpThreshold) : a.progress();
         double desperation = a.desperation();
         boolean clockLoses = a.timeout() == TimeoutPolarity.OPPONENT
                 || a.timeout() == TimeoutPolarity.BOTH_LOSE
                 || a.timeout() == TimeoutPolarity.DRAW;
         if (clockLoses && vpNeeded > 0) {
-            double sustainable = a.hasVpThreshold()
-                    ? Math.max(0.15, a.vpThreshold()
+            double sustainable = hasThreshold
+                    ? Math.max(0.15, vpThreshold
                             / Math.max(1, state.scenario().turns())) : 0.25;
             desperation = clamp01((paceRequired / sustainable - 1.0) / 1.5)
                     * (0.35 + 0.65 * timeFraction);
@@ -363,14 +389,76 @@ public final class WinModel {
         } else if (vpNeeded <= 0) {
             desperation = 0;
         }
+        if (clockLoses) {
+            desperation = Math.max(desperation, holdHexPressure(state, a.side(),
+                    a.holdHex(), paths.holdHexVp(), vpNow, timeFraction));
+        }
         return new SideAnalysis(a.side(), a.archetype(), a.tags(), a.timeout(),
-                a.vpThreshold(), vpNow, vpNeeded,
+                vpThreshold, vpNow, vpNeeded,
                 Math.max(0, a.vpPool() - Math.max(0, vpNow - a.vpNow())),
                 paceRequired, paceDelta, progress, turnsRemaining, timeFraction,
                 a.protectedLeader(), a.huntLeader(), a.escapeQuota(),
                 a.escapeType(), a.exitHexes(), a.holdHex(), a.annihilateSide(),
                 a.hasVictoryPath(), a.winPathAlive(), a.expectedCapPerTurn(),
-                desperation);
+                desperation, paths.holdHexVp());
+    }
+
+    /** VP thresholds resolved from the victory groups as they stand now. */
+    private record VpPaths(double effective, double holdHexVp) {}
+
+    /**
+     * Groups are OR-ed; within a victory-all group every condition must
+     * hold at once. A VP condition therefore wins on its own only in a
+     * plain group or when its conjuncts already hold (a surviving leader,
+     * a hex already taken). The VP number of a hold-hex conjunct is kept
+     * apart so the evaluator can price marching on that hex; it never
+     * lowers the standalone threshold while the hex is enemy-held.
+     */
+    private static VpPaths vpPaths(GameState state, Side side) {
+        double standalone = Double.NaN, anyVp = Double.NaN, holdHexVp = Double.NaN;
+        for (ScenarioDef.VictoryGroup group : state.scenario().victoryGroups()) {
+            if (!group.side().equals(side)) continue;
+            boolean conjunctsHold = !group.all() || group.conditions().stream()
+                    .filter(c -> !(c instanceof ScenarioDef.VictoryCondition.VpAtLeast))
+                    .allMatch(c -> conditionMet(state, side, c));
+            boolean hasHoldHex = group.conditions().stream().anyMatch(
+                    c -> c instanceof ScenarioDef.VictoryCondition.HoldHex);
+            for (ScenarioDef.VictoryCondition c : group.conditions()) {
+                if (c instanceof ScenarioDef.VictoryCondition.VpAtLeast v) {
+                    anyVp = Double.isNaN(anyVp) ? v.vp() : Math.min(anyVp, v.vp());
+                    if (conjunctsHold) {
+                        standalone = Double.isNaN(standalone) ? v.vp()
+                                : Math.min(standalone, v.vp());
+                    }
+                    if (group.all() && hasHoldHex) {
+                        holdHexVp = Double.isNaN(holdHexVp) ? v.vp()
+                                : Math.min(holdHexVp, v.vp());
+                    }
+                }
+            }
+        }
+        return new VpPaths(Double.isNaN(standalone) ? anyVp : standalone, holdHexVp);
+    }
+
+    /** True when a living unit of the side stands on the hex. */
+    public static boolean holdsHex(GameState state, Side side, Hex hex) {
+        return hex != null && state.aliveUnitsAt(hex).stream()
+                .anyMatch(u -> u.side().equals(side));
+    }
+
+    /**
+     * Clock pressure from a required hex that is still not held. It grows
+     * with the VP half of the conjunct and with time: a side that already
+     * has the VP but not the hex is losing on the clock however good its
+     * VP pace looks, so it must spend CAP and accept variance now.
+     */
+    private static double holdHexPressure(GameState state, Side side, Hex holdHex,
+                                          double holdHexVp, double vpNow,
+                                          double timeFraction) {
+        if (holdHex == null || Double.isNaN(holdHexVp) || holdHexVp <= 0
+                || holdsHex(state, side, holdHex)) return 0;
+        double vpPart = clamp01(vpNow / holdHexVp);
+        return (0.25 + 0.75 * vpPart) * (0.30 + 0.70 * timeFraction);
     }
 
     public static boolean leaderAlive(GameState state, String name) {
