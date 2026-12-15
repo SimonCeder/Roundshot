@@ -240,3 +240,115 @@ SE 0.052), and the strict-250 ms combined variant lost its validation too
 adds evaluator noise faster than information, and raises mean decision time
 by roughly a third. `rs.extraActs=2` remains available for re-testing with a
 stronger inner policy.
+
+## Legal exact threat, behind a knob (2026-12-15)
+
+The Evaluator's exposure term was a distance proxy: nearest enemy within
+three hexes, a reach constant, fragility and terrain cover, whether or not
+anyone could legally attack. A diagnostic on sampled AI games (1,126 side
+turns, local-only scenarios) measured it correlating r=0.32 with the
+expected damage of the attacks the enemy then chose; 35% of hexes carrying
+proxy threat had no legal threat at all, and proxy and legality agreed on
+the most threatened hex in 43% of turns. A CAP-greedy over the engine's
+legal attacks, with a per-hex ceiling, reached r=0.79 at a stable 1.35x
+overestimate -- but pricing it through `legalCommands()` cost about 3.5 ms
+per side, against an evaluator costing about 11 us, so it could not simply
+be dropped into every evaluation. The gate set before building was roughly
+0.10-0.15 ms per side including pricing, or a finalist re-ranking instead.
+
+What was built:
+
+- `Engine.combatOptions(side, assumedCap)`: Fire, Close Combat and Charge
+  for an arbitrary side and an assumed CAP pool, validated directly (LOS,
+  nearest target, chart cells, fortified city, immobility, stacking, stop
+  terrain, impassable crossings, trait costs), no trial copies, acted flags
+  ignored and no CAP reduction declared, as a turn start would have it.
+  Skirmish is omitted (about 3.5% of sampled threat damage; Fire 60%,
+  Charge 23%, Close 13%). On 405 sampled turn starts it was exactly the
+  Fire/Close/Charge subset of `legalCommands()`, deduplicated by striking
+  hex, with no mismatches; a crowded synthetic case locks that in
+  `AiSelfTest`.
+- `ExactThreat`: engine dice previews (entrenchment hexsides, traits,
+  blue-cell caps), withdraw-before-combat probabilities with legal
+  destinations, engine hit allocation, range-3 protection, EL/SK survival,
+  damage as material plus the linear VP term, then CAP-greedy by marginal
+  damage per CAP with a per-hex ceiling and marginal re-pricing after every
+  pick. The assumed pool is expected CAP per turn plus stored CAP.
+  Defensive fire, ambush, leader casualties, retreat/advance position
+  value, CAP reduction, attacks opened mid-turn and baggage are excluded,
+  so it remains an upper bound as a turn forecast.
+- Per-player knobs in `AiWeights`, no system property: `exactThreat` is the
+  weight on the opponent's legal threat, `exactThreatOwn` the weight on
+  this side's own. Both at 0, the default, is the proxy evaluation bit for
+  bit (golden values in `AiSelfTest`, taken from the code before this
+  existed), so `oldhard` stays a valid control only under that default.
+  Opponent-only is `exactThreat` alone; both-sides is equal weights.
+
+Latency, slow shared VM, 2,420 decision states from Normal AI games over 12
+local-only regular-battle scenarios plus Kalisz: enumeration mean 34 us per
+side; enumeration plus pricing mean 99 us per side best-of-7 (median 95,
+p95 198, max 353), 124 us as a full-pass mean including GC, against the
+proxy evaluator's 12-15 us. The mean is inside the gate and the tail is
+not, so the term sits in every evaluation as opponent threat only in the
+measured configuration; both sides cost about double (mean 197 us). The
+tiers do not differ in form, but they differ in what it costs them:
+sequential decision times on three larger scenarios went Normal 17 -> 91 ms
+mean (p95 74 -> 259) and Hard at the 250 ms tier 77 -> 238 ms (p95 291 ->
+719); Hard at its 3 s UI budget on Kalisz, two games, 151 -> 367 ms mean,
+p95 1,205, max 3,010 ms, so the deadline stop does occasionally become the
+thing that ends a Hard decision. Normal has no deadline protection beyond
+its fixed work; its measured tail on those games was 1.7 s for one decision.
+
+Behaviour before strength (52 Normal games each, same seeds, side-swapped;
+distance is mean infantry distance to a required hex where one is defined,
+otherwise to the nearest enemy, at own turn ends): proxy mirror averaged
+5.7 infantry marches, 14.7 combat commands, 34.9 adjacent enemy pairs
+summed over own turn ends, 1.37 CAP left per turn and distance 2.26 per
+game. Opponent threat at 0.6: 5.7 marches, 17.0 combat commands, 35.2
+pairs, 1.92 CAP left, 2.29. Both sides at 0.6: 5.3, 15.5, 31.5, 1.72, 2.25.
+No passivity signal -- the march does not stall and combat rises -- though
+more CAP is left at turn end in exact-threat games, for both players, which
+is worth watching in tuning rather than explained here.
+
+Benchmarks, paired side swaps, cluster bootstrap with
+`tools/analyze_bench.py`, 12 local-only regular-battle scenarios plus
+Kalisz, hints on, 250 ms nominal tier, three threads (decision times in the
+bench therefore include contention). The weight 0.6 is the middle of the
+diagnostic's 0.5-0.7 tuning start and was not tuned on these seeds:
+
+| Run | Clusters | Games | Balanced score | 95% CI | VP margin |
+|---|---|---|---|---|---|
+| Normal, opponent 0.6 vs proxy, seeds 73000-73019 | 260 | 520 | 0.606 | [0.570, 0.639] | +0.81 |
+| Normal, both sides 0.6 vs proxy, seeds 73000-73009 | 130 | 260 | 0.631 | [0.577, 0.685] | +0.95 |
+| Normal, opponent 0.6, same first 10 seeds | 130 | 260 | 0.633 | [0.585, 0.681] | +1.07 |
+| Hard, opponent 0.6 vs proxy, seeds 74000-74009 | 130 | 260 | 0.646 | [0.596, 0.696] | +0.98 |
+
+Bench decision means: Normal opponent-only 56 ms against the proxy's 9,
+both-sides 108; Hard 249-264 against 69-85, p95 about 0.8-1.0 s. Both
+sides measured the same as opponent-only on the same seeds at twice the
+latency, consistent with own threat being partly double-counted against
+the simulation's own combat candidates, so opponent-only is the
+configuration carried forward.
+
+Honest limits: this is a screen and a first Hard check, not the roughly
+680-cluster held-out validation a +3-point claim would need, although the
+measured effects are far larger than +3 points and every interval excludes
+0.5. The weight is untuned, the local scenarios are not the shipped game,
+games end early under current reactions, and Hard's deadline stop fires
+more often with the term on, which if anything handicaps the exact side in
+the bench. **The default stays off** until the owner has felt the latency
+on a real machine and decided; turning it on is a weights file, not a code
+change:
+
+```sh
+printf 'exactThreat=0.6\n' > /tmp/exact.txt
+./run.sh ai-bench --a normal --b normal --seeds 20 --seed-base 73000 \
+  --budget-ms 250 --weights-a /tmp/exact.txt --csv /tmp/exact.csv
+python3 tools/analyze_bench.py /tmp/exact.csv
+```
+
+In a fresh clone that runs the shipped scenarios only; the figures above
+need the local 13-scenario set. Next steps, in order: tune the weight
+(0.4-0.9) and re-check CAP left at turn end, a larger held-out Hard run,
+skirmish in the enumerator if its 3.5% is ever worth the latency, and only
+then a default decision.
