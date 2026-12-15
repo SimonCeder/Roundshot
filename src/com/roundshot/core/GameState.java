@@ -73,7 +73,7 @@ public final class GameState {
         int uid = 1;
         for (ScenarioDef.UnitSpec spec : scenario.units()) {
             units.add(new Unit(uid++, spec.type(), spec.side(), spec.nationality(),
-                    spec.mp(), spec.vp(), spec.hex(), spec.specific()));
+                    spec.mp(), spec.vp(), spec.hex(), spec.specific(), spec.name()));
         }
         int lid = 1;
         for (ScenarioDef.LeaderSpec spec : scenario.leaders()) {

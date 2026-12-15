@@ -4,6 +4,8 @@
 # Kinds: ALL, FIRE, FIRE1, FIRE2, FIRE3, CLOSE, CHARGE, DEFENSIVE.
 # Effects: DICE_DELTA/DICE_DRM (attacker), TARGET_DICE_DELTA (occupant),
 # NO_CLEAR_CHARGE_BONUS, NO_FIRE, NO_CLOSE_OR_CHARGE_INTO, MOVE_CAP_COST,
+# CAP_COST_AT_MOST <MOVE|FIRE|SKIRMISH|CLOSE|CHARGE> <int> <scope> (kept for
+# future trait data; no shipped trait uses it),
 # RETREAT_DESTROYS, REACTION_DRM <int> <scope> [VS_HORSEMEN] (defender
 # reaction DRM), AUTO_RETREAT_FROM_INFANTRY_CLOSE <scope>,
 # UNWIELDY_CHARGE <scope>. Dice effects may carry MP_AT_LEAST_<n>,

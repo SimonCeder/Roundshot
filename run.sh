@@ -7,6 +7,7 @@
 #   ./run.sh fuzz [gamesPerScenario] [baseSeed] [mode]
 #   ./run.sh uifuzz [gamesPerScenario] [baseSeed]
 #   ./run.sh ai-bench [--a normal|hard|greedy|random] [--b ...] [--seeds n]
+#   ./run.sh editor [file.scenario]   scenario editor (blank, or that file)
 # Layer rules: com.roundshot.core must not import ai/desktop/AWT/Swing;
 # com.roundshot.ai must not import desktop/AWT/Swing.
 set -euo pipefail
@@ -44,6 +45,10 @@ case "${1:-}" in
     "$JAVA" -cp out com.roundshot.test.SelfTest data
     exec "$JAVA" -cp out com.roundshot.test.AiSelfTest data
     ;;
+  editor)
+    shift
+    exec "$JAVA" -cp out com.roundshot.desktop.Main data --editor "$@"
+    ;;
   ai-bench)
     shift
     exec "$JAVA" -cp out com.roundshot.ai.AiBench data "$@"
@@ -58,7 +63,7 @@ case "${1:-}" in
     exec "$JAVA" -Djava.awt.headless=true -cp out com.roundshot.desktop.UiFuzz data "${2:-25}" "${3:-1}"
     ;;
   *)
-    echo "Usage: ./run.sh [--cleanroom-graphics|--placeholder-graphics] [--scenario <name>] [--seed n] | [selftest|validate|fuzz|uifuzz|ai-bench]" >&2
+    echo "Usage: ./run.sh [--cleanroom-graphics|--placeholder-graphics] [--scenario <name>] [--seed n] | [selftest|validate|fuzz|uifuzz|ai-bench|editor [file.scenario]]" >&2
     exit 2
     ;;
 esac

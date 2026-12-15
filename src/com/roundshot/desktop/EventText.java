@@ -38,10 +38,18 @@ final class EventText {
     static String unitName(GameState state, int unitId) {
         try {
             Unit u = state.unitById(unitId);
-            return u.type().code() + " #" + u.id() + " (" + u.side() + ")";
+            return u.name() == null
+                    ? u.type().code() + " #" + u.id() + " (" + u.side() + ")"
+                    : u.name() + " (" + u.type().code() + " #" + u.id() + ", " + u.side() + ")";
         } catch (RuntimeException e) {
             return "unit #" + unitId;
         }
+    }
+
+    /** Short label without the side: the unit's name when it has one. */
+    static String unitLabel(Unit u) {
+        return u.name() == null ? u.type().code() + " #" + u.id()
+                : u.name() + " (" + u.type().code() + " #" + u.id() + ")";
     }
 
     static String leaderName(GameState state, int leaderId) {
@@ -280,7 +288,7 @@ final class EventText {
 
     static String unitDetails(GameState state, Unit u) {
         StringBuilder sb = new StringBuilder();
-        sb.append(u.type().code()).append(" #").append(u.id()).append(" - ").append(u.side());
+        sb.append(unitLabel(u)).append(" - ").append(u.side());
         if (u.nationality() != null && !u.nationality().isBlank()) sb.append(" (").append(u.nationality()).append(')');
         sb.append('\n').append("Class ").append(u.unitClass())
                 .append(", MP ").append(u.mp()).append('/').append(u.startMp())
@@ -376,7 +384,7 @@ final class EventText {
             sb.append("\nEmpty.");
         } else {
             for (Unit u : units) {
-                sb.append('\n').append(u.type().code()).append(" #").append(u.id())
+                sb.append('\n').append(unitLabel(u))
                         .append(' ').append(u.side()).append(" MP ").append(u.mp())
                         .append('/').append(u.startMp()).append(" VP ").append(vp(u.vp()))
                         .append(u.actedThisTurn() ? " (acted)" : "");
@@ -636,7 +644,7 @@ final class EventText {
         boolean first = true;
         for (Unit u : units) {
             if (!first) sb.append(", ");
-            sb.append(u.type().code()).append(" #").append(u.id()).append(' ').append(u.side());
+            sb.append(unitLabel(u)).append(' ').append(u.side());
             first = false;
         }
         for (Leader l : leaders) {
@@ -723,7 +731,7 @@ final class EventText {
                                 Hex targetHex, String actionName) {
         GameState state = engine.state();
         StringBuilder sb = new StringBuilder();
-        sb.append(attacker.type().code()).append(" #").append(attacker.id())
+        sb.append(unitLabel(attacker))
                 .append(' ').append(combatKindName(kind))
                 .append(" at ").append(HexGrid.label(targetHex))
                 .append(" (").append(terrainName(state.terrainAt(targetHex))).append("), range ")
@@ -732,7 +740,7 @@ final class EventText {
         if (!targets.isEmpty()) {
             sb.append("\nTargets:");
             for (Unit t : targets) {
-                sb.append(' ').append(t.type().code()).append(" #").append(t.id())
+                sb.append(' ').append(unitLabel(t))
                         .append(" MP ").append(t.mp()).append('/').append(t.startMp())
                         .append(" VP ").append(vp(t.vp())).append(';');
             }
@@ -809,7 +817,7 @@ final class EventText {
         for (Unit defender : defenders) {
             Reaction.Preview preview = engine.previewReaction(
                     defender.id(), attacker.id(), reactionKind, fromHex);
-            sb.append("\n ").append(defender.type().code()).append(" #").append(defender.id())
+            sb.append("\n ").append(unitLabel(defender))
                     .append(": ");
             boolean fireScreen = defender.type() == UnitType.SK
                     || defender.type() == UnitType.HU || defender.type() == UnitType.DR;

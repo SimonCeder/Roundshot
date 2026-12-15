@@ -78,14 +78,63 @@ public final class DataLoader {
         List<Line> out = new ArrayList<>();
         String[] raw = text.split("\\R", -1);
         for (int i = 0; i < raw.length; i++) {
-            String s = raw[i];
-            int hash = s.indexOf('#');
-            if (hash >= 0) s = s.substring(0, hash);
-            s = s.trim();
-            if (s.isEmpty()) continue;
-            out.add(new Line(i + 1, s.split("\\s+")));
+            String[] tokens = tokenize(source, i + 1, raw[i]);
+            if (tokens.length > 0) out.add(new Line(i + 1, tokens));
         }
         return out;
+    }
+
+    /**
+     * Whitespace tokens, '#' comment to end of line. The one quoted form in
+     * the format is a unit's display name, {@code name="..."} on a
+     * {@code unit} line: free Unicode text (spaces and '#' included, kept
+     * verbatim) with {@code \"} and {@code \\} as the only escapes. It
+     * tokenizes to {@code name=<decoded text>}, so the rest of the parser
+     * sees one token. Quotes anywhere else (background prose, say) are
+     * ordinary characters.
+     */
+    private static String[] tokenize(String source, int number, String s) {
+        List<String> tokens = new ArrayList<>();
+        boolean unitLine = s.stripLeading().startsWith("unit ")
+                || s.stripLeading().startsWith("unit\t");
+        int i = 0;
+        while (i < s.length()) {
+            char c = s.charAt(i);
+            if (Character.isWhitespace(c)) { i++; continue; }
+            if (c == '#') break;
+            if (unitLine && s.startsWith("name=\"", i)) {
+                StringBuilder name = new StringBuilder();
+                i += "name=\"".length();
+                boolean closed = false;
+                while (i < s.length()) {
+                    char ch = s.charAt(i++);
+                    if (ch == '"') { closed = true; break; }
+                    if (ch == '\\') {
+                        if (i >= s.length() || (s.charAt(i) != '"' && s.charAt(i) != '\\')) {
+                            throw new DataException(source + ":" + number
+                                    + ": in a quoted unit name only an escaped quote or backslash may follow a backslash");
+                        }
+                        name.append(s.charAt(i++));
+                    } else {
+                        name.append(ch);
+                    }
+                }
+                if (!closed) {
+                    throw new DataException(source + ":" + number
+                            + ": unterminated name=\"...\" (missing closing quote)");
+                }
+                if (i < s.length() && !Character.isWhitespace(s.charAt(i)) && s.charAt(i) != '#') {
+                    throw new DataException(source + ":" + number
+                            + ": text glued to the closing quote of name=\"...\"");
+                }
+                tokens.add("name=" + name);
+                continue;
+            }
+            int start = i;
+            while (i < s.length() && !Character.isWhitespace(s.charAt(i)) && s.charAt(i) != '#') i++;
+            tokens.add(s.substring(start, i));
+        }
+        return tokens.toArray(String[]::new);
     }
 
     private static DataException error(String source, Line line, String message) {
@@ -517,13 +566,37 @@ public final class DataLoader {
                     UnitType type;
                     try { type = UnitType.fromCode(t[2]); }
                     catch (IllegalArgumentException e) { throw error(source, line, e.getMessage()); }
-                    Map<String, String> kv = keyValues(source, line, 3, Set.of("specific"));
+                    // Optional display name: name="Västgöta regemente" (quoted,
+                    // tokenized as one token) or name=<one-token>. Display only.
+                    String unitName = null;
+                    List<String> rest = new ArrayList<>();
+                    for (int i = 0; i < t.length; i++) {
+                        if (i >= 3 && t[i].startsWith("name=")) {
+                            if (unitName != null) throw error(source, line, "duplicate name= for unit");
+                            unitName = t[i].substring("name=".length());
+                        } else {
+                            rest.add(t[i]);
+                        }
+                    }
+                    if (unitName != null && (unitName.isBlank()
+                            || unitName.chars().anyMatch(Character::isISOControl))) {
+                        throw error(source, line,
+                                "unit name= must be non-blank text without control characters");
+                    }
+                    Line unitLine = new Line(line.number(), rest.toArray(String[]::new));
+                    Map<String, String> kv = keyValues(source, unitLine, 3, Set.of("specific"));
+                    for (String key : kv.keySet()) {
+                        if (!Set.of("mp", "vp", "nationality", "at", "specific").contains(key)) {
+                            throw error(source, line, "unknown unit key '" + key
+                                    + "' (a display name is written name=\"...\")");
+                        }
+                    }
                     units.add(new ScenarioDef.UnitSpec(side, type,
                             parseInt(source, line, required(source, line, kv, "mp")),
                             parseDouble(source, line, required(source, line, kv, "vp")),
                             required(source, line, kv, "nationality"),
                             parseHex(source, line, required(source, line, kv, "at")),
-                            kv.containsKey("specific")));
+                            kv.containsKey("specific"), unitName));
                 }
                 case "overstack" -> { requireTokens(source, line, 2); overstack.add(parseHex(source, line, t[1])); }
                 case "victory", "victory-all" -> {
@@ -873,6 +946,17 @@ public final class DataLoader {
                     errors.add(prefix + "expected <int> <scope>, got " + p);
                 }
             }
+            case "CAP_COST_AT_MOST" -> {
+                // Only unit actions go through Engine.effectiveCost, so a
+                // cap on anything else would silently never apply.
+                if (p.size() != 3 || !List.of("MOVE", "FIRE", "SKIRMISH", "CLOSE", "CHARGE")
+                                .contains(p.get(0))
+                        || !isInt.test(p.get(1)) || Integer.parseInt(p.get(1)) < 0
+                        || !isScope.test(p.get(2))) {
+                    errors.add(prefix + "expected <MOVE|FIRE|SKIRMISH|CLOSE|CHARGE> "
+                            + "<non-negative int> <scope>, got " + p);
+                }
+            }
             case "REACTION_DRM" -> {
                 if (p.size() < 2 || p.size() > 3 || !isInt.test(p.get(0)) || !isScope.test(p.get(1))
                         || (p.size() == 3 && !p.get(2).equals("VS_HORSEMEN"))) {
@@ -883,9 +967,28 @@ public final class DataLoader {
         }
     }
 
+    /**
+     * Validates one in-memory scenario (the editor's live check; no files
+     * read): the same checks {@link #validate(Path)} runs per shipped
+     * scenario — stacking, exactly one Army Commander per side, undefined
+     * traits, off-board hexes, duplicates, dangling leader/side references,
+     * out-of-range values — returned as plain error/warning strings an
+     * editor can list verbatim. Never throws for a merely invalid scenario.
+     * Whether the scenario can be written in the .scenario format at all is
+     * {@link ScenarioWriter}'s separate report ({@link ScenarioDraft#validate}
+     * combines both).
+     */
+    public static ValidationReport validateScenario(ScenarioDef scenario, ChartData charts) {
+        List<String> errors = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+        validateScenario(scenario, charts, errors, warnings);
+        return new ValidationReport(List.copyOf(errors), List.copyOf(warnings));
+    }
+
     private static void validateScenario(ScenarioDef s, ChartData charts,
                                          List<String> errors, List<String> warnings) {
         String prefix = "scenario " + s.name() + ": ";
+        validateScenarioShape(s, prefix, errors, warnings);
         if (s.date() == null) warnings.add(prefix + "no date directive (chronological list order)");
         if (s.subtitle() == null) warnings.add(prefix + "no subtitle directive");
         if (s.background() == null) warnings.add(prefix + "no background directive");
@@ -1149,5 +1252,127 @@ public final class DataLoader {
             }
         }
         if (s.victoryGroups().isEmpty()) warnings.add(prefix + "no victory conditions");
+    }
+
+    /**
+     * Structural checks an in-memory (editor-built) scenario can violate
+     * even though the parser rejects some of them in a file: duplicates,
+     * out-of-range values, empty victory groups. Kept apart from the
+     * long-standing per-directive checks above.
+     */
+    private static void validateScenarioShape(ScenarioDef s, String prefix,
+                                              List<String> errors, List<String> warnings) {
+        if (s.name() == null || s.name().isBlank()) errors.add(prefix + "scenario has no name");
+        if (s.turns() < 1) errors.add(prefix + "turns must be >= 1, got " + s.turns());
+        if (s.timeout() == null) errors.add(prefix + "no timeout outcome");
+        if (s.hillEffects() == null) errors.add(prefix + "no hill-effects setting");
+        if (new HashSet<>(s.sides()).size() != s.sides().size()) {
+            errors.add(prefix + "duplicate side in " + s.sides());
+        }
+        s.baseCap().forEach((side, cap) -> {
+            if (!s.sides().contains(side)) errors.add(prefix + "baseCap for undeclared side " + side);
+            if (cap == null || cap < 0) errors.add(prefix + "baseCap for " + side + " must be >= 0");
+        });
+        s.vpHexes().forEach((hex, vp) -> {
+            if (vp == null || !Double.isFinite(vp) || vp <= 0) {
+                errors.add(prefix + "VP hex " + hex + " must have a positive VP value");
+            }
+        });
+        Set<String> leaderNames = new HashSet<>();
+        for (ScenarioDef.LeaderSpec l : s.leaders()) {
+            if (!leaderNames.add(l.name())) {
+                errors.add(prefix + "duplicate leader name " + l.name()
+                        + " (victory conditions refer to leaders by name)");
+            }
+            if (l.subordinateRating() < 0 || l.subordinateRating() > 4) {
+                warnings.add(prefix + "leader " + l.name() + " subordinateRating outside 0-4");
+            }
+        }
+        Set<ScenarioDef.SsrAssignment> seenSsr = new HashSet<>();
+        for (ScenarioDef.SsrAssignment a : s.ssrAssignments()) {
+            if (!seenSsr.add(a)) {
+                errors.add(prefix + "duplicate SSR assignment " + a.name() + " for " + a.side()
+                        + " (its effects would apply twice)");
+            }
+            if (a.active() && s.ssrAssignments().stream().anyMatch(other -> other != a
+                    && other.side().equals(a.side()) && other.name().equals(a.name())
+                    && other.active() != a.active())) {
+                errors.add(prefix + "SSR " + a.name() + " for " + a.side()
+                        + " is listed as both active and inactive");
+            }
+        }
+        Set<String> seenSchedule = new HashSet<>();
+        for (ScenarioDef.CapSchedule e : s.capSchedule()) {
+            if (e.fromTurn() < 1) errors.add(prefix + "cap-schedule fromTurn must be >= 1");
+            if (e.baseCap() < 0) errors.add(prefix + "cap-schedule baseCap must be >= 0");
+            if (!seenSchedule.add(e.side() + "@" + e.fromTurn())) {
+                errors.add(prefix + "duplicate cap-schedule for " + e.side()
+                        + " fromTurn " + e.fromTurn());
+            }
+        }
+        s.terrainEffectOverrides().forEach((type, o) -> {
+            if (o.stop() == null && o.blocksLos() == null) {
+                errors.add(prefix + "terrain-effects override for " + type
+                        + " sets neither stop nor blocksLos");
+            }
+        });
+        s.leaderMoveLimits().forEach((name, limit) -> {
+            if (limit == null || limit < 0) {
+                errors.add(prefix + "leader-move-limit for " + name + " must be >= 0");
+            }
+        });
+        Set<String> seenGroups = new HashSet<>();
+        for (ScenarioDef.VpHexGroup g : s.vpHexGroups()) {
+            if (g.per() < 1) errors.add(prefix + "vphex-group per must be >= 1");
+            if (!Double.isFinite(g.vp()) || g.vp() <= 0) {
+                errors.add(prefix + "vphex-group vp must be positive");
+            }
+            if (!seenGroups.add(g.side() + "/" + g.terrain())) {
+                errors.add(prefix + "duplicate vphex-group for " + g.side()
+                        + " terrain " + g.terrain());
+            }
+        }
+        if (new HashSet<>(s.exitHexes()).size() != s.exitHexes().size()) {
+            errors.add(prefix + "duplicate exit-hex");
+        }
+        for (ScenarioDef.AmbushAchieved r : s.ambushAchieved()) {
+            if (r.throughTurn() < 1) errors.add(prefix + "ambush-achieved throughTurn must be >= 1");
+        }
+        Set<String> unitNames = new HashSet<>();
+        for (ScenarioDef.UnitSpec u : s.units()) {
+            if (!Double.isFinite(u.vp()) || u.vp() < 0) {
+                errors.add(prefix + "unit " + u.type().code() + " at " + u.hex()
+                        + " has a negative/non-finite VP value");
+            }
+            if (u.name() != null) {
+                if (u.name().isBlank() || u.name().chars().anyMatch(Character::isISOControl)) {
+                    errors.add(prefix + "unit at " + u.hex() + " has a blank/control-character name");
+                } else if (!unitNames.add(u.side() + "\0" + u.name())) {
+                    warnings.add(prefix + "two " + u.side() + " units are both named \""
+                            + u.name() + "\" (allowed, but the log cannot tell them apart by name)");
+                }
+            }
+        }
+        for (Side side : s.sides()) {
+            long andGroups = s.victoryGroups().stream()
+                    .filter(g -> g.side().equals(side) && g.all()).count();
+            if (andGroups > 1) {
+                errors.add(prefix + side + " has " + andGroups + " victory-all groups; the format"
+                        + " holds exactly one conjunction group per side");
+            }
+        }
+        for (ScenarioDef.VictoryGroup g : s.victoryGroups()) {
+            if (g.conditions().isEmpty()) {
+                errors.add(prefix + "empty victory group for " + g.side());
+            }
+            for (ScenarioDef.VictoryCondition c : g.conditions()) {
+                if (c instanceof ScenarioDef.VictoryCondition.EscapedAtLeast e && e.count() < 1) {
+                    errors.add(prefix + "escaped-at-least count must be >= 1");
+                }
+                if (c instanceof ScenarioDef.VictoryCondition.VpAtLeast v && !Double.isFinite(v.vp())) {
+                    errors.add(prefix + "vp-at-least must be a finite number");
+                }
+            }
+        }
     }
 }

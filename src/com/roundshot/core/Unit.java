@@ -9,6 +9,8 @@ public final class Unit {
     private final int startMp;
     private final double vp;
     private final boolean specific;
+    /** Optional display name (regiment/formation), or null. Display only. */
+    private final String name;
     private int mp;
     private Hex hex;
     private boolean actedThisTurn;
@@ -23,12 +25,18 @@ public final class Unit {
     private Hex impassableEntryHex;
 
     public Unit(int id, UnitType type, Side side, String nationality, int mp, double vp, Hex hex, boolean specific) {
+        this(id, type, side, nationality, mp, vp, hex, specific, null);
+    }
+
+    public Unit(int id, UnitType type, Side side, String nationality, int mp, double vp, Hex hex,
+                boolean specific, String name) {
         this.id = id; this.type = type; this.side = side; this.nationality = nationality;
         this.mp = mp; this.startMp = mp; this.vp = vp; this.hex = hex; this.specific = specific;
+        this.name = name;
     }
 
     public Unit copy() {
-        Unit u = new Unit(id, type, side, nationality, startMp, vp, hex, specific);
+        Unit u = new Unit(id, type, side, nationality, startMp, vp, hex, specific, name);
         u.mp = mp; u.actedThisTurn = actedThisTurn; u.eliminated = eliminated; u.escaped = escaped;
         u.impassableEntryHex = impassableEntryHex;
         return u;
@@ -44,6 +52,8 @@ public final class Unit {
     public double vp() { return vp; }
     public Hex hex() { return hex; }
     public boolean specific() { return specific; }
+    /** Optional display name, or null for an unnamed generic counter. */
+    public String name() { return name; }
     public boolean actedThisTurn() { return actedThisTurn; }
     public boolean eliminated() { return eliminated; }
     public boolean escaped() { return escaped; }

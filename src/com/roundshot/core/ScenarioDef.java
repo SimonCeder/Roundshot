@@ -183,8 +183,21 @@ public record ScenarioDef(
     /** Baggage / supply train starting placement (see BaggageTrain). */
     public record BaggageSpec(Side side, String nationality, double vp, Hex hex) {}
 
+    /**
+     * One starting unit. {@code name} is the optional display name of the
+     * regiment/formation this counter represents ({@code name="..."} in
+     * data, free Unicode text with spaces); null = an unnamed generic
+     * counter. Display only: no rule, AI evaluation or command ever keys
+     * off it, and it need not be unique. {@code specific} stays independent
+     * (a named unit is not automatically "specific").
+     */
     public record UnitSpec(Side side, UnitType type, int mp, double vp, String nationality,
-                           Hex hex, boolean specific) {}
+                           Hex hex, boolean specific, String name) {
+        public UnitSpec(Side side, UnitType type, int mp, double vp, String nationality,
+                        Hex hex, boolean specific) {
+            this(side, type, mp, vp, nationality, hex, specific, null);
+        }
+    }
 
     /**
      * Victory conditions for one side. Groups are OR-ed between groups; within a group,

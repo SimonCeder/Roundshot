@@ -20,7 +20,12 @@ One original
 test scenario ships with the engine: **Kalisz, 29 October 1706** — Mardefelt's Swedish corps and
 its Polish-Lithuanian allies behind the Prosna against the
 Saxon-Russian-Sandomierz coalition. The engine is data-driven: add your own
-scenarios as text files under `data/scenarios/` (see `docs/DATA_FORMAT.md`).
+scenarios as text files under `data/scenarios/` (see `docs/DATA_FORMAT.md`),
+or write them in the built-in scenario editor (`./run.sh editor`, or
+Game → Scenario editor in the game; see `docs/SCENARIO_EDITOR.md`):
+paint terrain and pieces on the board, set sides, CAP, traits, victory
+and the special directives in tabs, watch the validator live, then
+test-play the draft or run a quick AI-vs-AI batch.
 
 ## Build and run
 
@@ -34,6 +39,7 @@ Requires JDK 17 or newer. No build tool, no dependencies.
 ./run.sh validate            # validate scenario/chart data
 ./run.sh fuzz                # random-agent fuzz games
 ./run.sh uifuzz              # headless UI-controller fuzz
+./run.sh editor              # scenario editor (or: editor <file.scenario>)
 ./run.sh ai-bench --a hard --b normal --seeds 5
 ./run.sh ai-bench --a hard --b oldhard --seeds 10 --budget-ms 250  # new vs legacy Hard
 ```
@@ -97,6 +103,7 @@ and holdout evidence are in `docs/AI_RESULTS.md`.
 - `assets/cleanroom/` — original generated artwork; `assets/sfx/` — sound
 - `docs/RULES_SPEC.md` — technical statement of the implemented rules
 - `docs/DATA_FORMAT.md` — scenario/chart/hints file formats
+- `docs/SCENARIO_EDITOR.md` — the scenario editor
 - `docs/GRAPHICS.md` — artwork pipeline
 - `tools/` — clean-room art slicer, sound conversion
 

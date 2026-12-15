@@ -199,7 +199,8 @@ final class HexInfoPanel extends JPanel {
     }
 
     private void buildUnit(GameState state, Unit unit, String badge) {
-        setTitle(InfoText.unitTypeName(unit.type()) + " (" + unit.type().code()
+        setTitle((unit.name() == null ? "" : unit.name() + " — ")
+                + InfoText.unitTypeName(unit.type()) + " (" + unit.type().code()
                 + " #" + unit.id() + ") — " + InfoText.sideName(unit.side()) + badge);
         boolean withPortrait = showPortrait(graphics.sidebarImage(unit),
                 unit.type().code() + " · MP " + unit.mp() + "/" + unit.startMp());
@@ -497,7 +498,8 @@ final class HexInfoPanel extends JPanel {
             boolean isSelected;
             if (piece.startsWith("U")) {
                 Unit u = state.unitById(id);
-                text = u.type().code() + " #" + id + " MP" + u.mp()
+                text = (u.name() == null ? u.type().code() + " #" + id : u.name())
+                        + " MP" + u.mp()
                         + (u.actedThisTurn() ? " ✓" : "");
                 isSelected = controller.selectedUnit() != null && controller.selectedUnit().id() == id;
             } else if (piece.startsWith("B")) {

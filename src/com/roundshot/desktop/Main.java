@@ -9,6 +9,7 @@ import com.roundshot.core.PendingDecision;
 import com.roundshot.core.ScenarioDef;
 import com.roundshot.core.Unit;
 import com.roundshot.data.DataLoader;
+import com.roundshot.data.ScenarioDraft;
 
 import javax.imageio.ImageIO;
 import javax.swing.JFileChooser;
@@ -43,7 +44,8 @@ import java.util.List;
  * {@code --placeholder-graphics} forces code-drawn placeholders.
  * {@code Main [dataDir] --render-test <png> [--seed n]} runs headlessly
  * for tests/screenshots; {@code --smoke} is --render-test with a
- * default PNG path in /tmp.
+ * default PNG path in /tmp. {@code --editor [file.scenario]} opens the
+ * scenario editor instead of the game (also Game -> Scenario editor).
  */
 public final class Main {
     private Main() {}
@@ -54,6 +56,8 @@ public final class Main {
         String scenarioName = null;
         long seed = 1L;
         boolean seedGiven = false;
+        boolean editor = false;
+        Path editorFile = null;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--render-test" -> {
@@ -79,13 +83,20 @@ public final class Main {
                     seed = Long.parseLong(args[++i]);
                     seedGiven = true;
                 }
+                case "--editor" -> {
+                    editor = true;
+                    if (i + 1 < args.length && !args[i + 1].startsWith("--")) {
+                        editorFile = Path.of(args[++i]);
+                    }
+                }
                 case "--cleanroom-graphics" ->
                         System.setProperty("roundshot.graphicsMode", "cleanroom");
                 case "--placeholder-graphics" ->
                         System.setProperty("roundshot.graphicsMode", "placeholder");
                 case "--help" -> {
                     System.out.println("Usage: Main [dataDir] [--render-test <png>] [--smoke] [--seed n] "
-                            + "[--scenario <name>] [--cleanroom-graphics|--placeholder-graphics]");
+                            + "[--scenario <name>] [--editor [file.scenario]] "
+                            + "[--cleanroom-graphics|--placeholder-graphics]");
                     System.out.println("Without --scenario the game opens at the scenario list"
                             + " (chronological); --scenario <name> starts that scenario directly.");
                     System.out.println("Graphics: clean-room art from assets/cleanroom/ by default; "
@@ -115,6 +126,24 @@ public final class Main {
         }
 
         DataLoader.LoadedData data = DataLoader.loadAll(dataDir);
+        if (editor) {
+            // The editor needs the charts, not a shipped scenario: a blank
+            // battle, or the file named on the command line.
+            ScenarioDraft draft = editorFile == null
+                    ? ScenarioDraft.blank() : ScenarioDraft.load(editorFile);
+            Path requestedDir = dataDir;
+            Path requestedFile = editorFile;
+            SwingUtilities.invokeLater(() -> ScenarioEditor.open(data, requestedDir,
+                    draft, requestedFile, (scenario, controls) -> {
+                        GameController test = new GameController(data, scenario,
+                                System.currentTimeMillis());
+                        test.setAnimationSpeed(loadAnimationSpeed());
+                        test.newGame(scenario, test.seed(), controls,
+                                new int[]{0, 0}, false);
+                        buildFrame(test, false, requestedDir, JFrame.DISPOSE_ON_CLOSE);
+                    }, true));
+            return;
+        }
         if (data.scenarios().isEmpty()) {
             System.out.println("No scenarios found in " + dataDir);
             return;
@@ -132,7 +161,8 @@ public final class Main {
         GameController controller = new GameController(data, scenario, gameSeed);
         controller.setAnimationSpeed(loadAnimationSpeed());
         boolean startInList = scenarioName == null;
-        SwingUtilities.invokeLater(() -> buildFrame(controller, startInList));
+        SwingUtilities.invokeLater(() -> buildFrame(controller, startInList,
+                requestedDataDir, JFrame.EXIT_ON_CLOSE));
     }
 
     private static ScenarioDef pickDefaultScenario(List<ScenarioDef> scenarios) {
@@ -208,12 +238,13 @@ public final class Main {
         }
     }
 
-    private static void buildFrame(GameController controller, boolean startInList) {
+    private static void buildFrame(GameController controller, boolean startInList,
+                                   Path dataDir, int closeOperation) {
         SoundPlayer soundPlayer = SoundPlayer.load();
         soundPlayer.setVolume(loadSoundVolume());
         controller.setSoundPlayer(soundPlayer);
         JFrame frame = new JFrame();
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        frame.setDefaultCloseOperation(closeOperation);
         frame.setLayout(new BorderLayout());
 
         BoardPanel board = new BoardPanel(controller);
@@ -319,12 +350,32 @@ public final class Main {
                 showLoadDialog(frame, controller, () -> showGame[0].run()));
         JMenuItem undoItem = new JMenuItem("Undo last command");
         undoItem.addActionListener(e -> controller.undo());
+        JMenuItem editorItem = new JMenuItem("Scenario editor...");
+        editorItem.addActionListener(e -> {
+            // The scenario as loaded, not the CAP-handicapped copy a game
+            // may be running, and with no file attached: Save asks where,
+            // so opening the editor can never overwrite the shipped file
+            // by reflex. A test game replaces this window's game.
+            ScenarioDef current = controller.data().scenarios().stream()
+                    .filter(sc -> sc.name().equals(controller.scenario().name()))
+                    .findFirst().orElse(controller.scenario());
+            ScenarioEditor.open(controller.data(), dataDir,
+                    ScenarioDraft.from(current), null, (scenario, controls) -> {
+                        controller.newGame(scenario, System.currentTimeMillis(),
+                                controls, new int[]{0, 0}, false);
+                        gameStarted[0] = true;
+                        showGame[0].run();
+                        frame.toFront();
+                    }, false);
+        });
         JMenuItem quitItem = new JMenuItem("Quit");
         quitItem.addActionListener(e -> frame.dispose());
         gameMenu.add(listItem);
         gameMenu.add(saveItem);
         gameMenu.add(loadItem);
         gameMenu.add(undoItem);
+        gameMenu.addSeparator();
+        gameMenu.add(editorItem);
         gameMenu.addSeparator();
         gameMenu.add(quitItem);
         menuBar.add(gameMenu);

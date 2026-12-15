@@ -267,6 +267,7 @@ final class GameController {
     GameState state() { return engine.state(); }
     ScenarioDef scenario() { return scenario; }
     ChartData charts() { return data.charts(); }
+    DataLoader.LoadedData data() { return data; }
     List<ScenarioDef> scenarios() { return data.scenarios(); }
     long seed() { return seed; }
     List<String> logLines() { return List.copyOf(logLines); }

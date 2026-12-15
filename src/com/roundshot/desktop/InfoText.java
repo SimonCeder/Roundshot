@@ -278,6 +278,8 @@ final class InfoText {
             case "NO_CLOSE_OR_CHARGE_INTO" -> terrainListText(p.get(0))
                     + " hexes held by this side cannot be targeted by Close Combat or Charge";
             case "MOVE_CAP_COST" -> "Move costs " + p.get(0) + " CAP for " + scopeText(p.get(1));
+            case "CAP_COST_AT_MOST" -> actionText(p.get(0)) + " costs at most "
+                    + p.get(1) + " CAP for " + scopeText(p.get(2));
             case "RETREAT_DESTROYS" -> scopeText(p.get(0))
                     + " forced to retreat is destroyed instead"
                     + " (defensive fire only where its reaction allows it)";
@@ -312,6 +314,17 @@ final class InfoText {
             }
         }
         return parts.isEmpty() ? "" : " (" + String.join(", ", parts) + ")";
+    }
+
+    static String actionText(String action) {
+        return switch (action) {
+            case "MOVE" -> "Move";
+            case "FIRE" -> "Fire";
+            case "SKIRMISH" -> "Skirmish";
+            case "CLOSE" -> "Close Combat";
+            case "CHARGE" -> "Charge";
+            default -> action;
+        };
     }
 
     static String scopeText(String scope) {
@@ -397,6 +410,7 @@ final class InfoText {
             String scopeToken = switch (def.effectCode()) {
                 case "DICE_DELTA", "DICE_DRM", "TARGET_DICE_DELTA",
                      "MOVE_CAP_COST", "REACTION_DRM" -> def.param(1);
+                case "CAP_COST_AT_MOST" -> def.param(2);
                 case "NO_CLOSE_OR_CHARGE_INTO" -> null; // hex rule, handled below
                 default -> def.param(0);
             };
@@ -451,7 +465,8 @@ final class InfoText {
 
     /**
      * Chart CAP cost of an action for a unit with the scenario's SSR/trait
-     * overrides applied (MOVE_CAP_COST, as in the engine), before any
+     * overrides applied (MOVE_CAP_COST, then CAP_COST_AT_MOST caps, as in
+     * the engine), before any
      * declared CAP reduction. Null when the chart
      * cost is unknown.
      */
@@ -465,6 +480,13 @@ final class InfoText {
                         && ssrScopeApplies(a, a.def().param(1), unit)) {
                     cost = a.def().intParam(0);
                 }
+            }
+        }
+        for (AppliedSsr a : applied) {
+            if (a.def().effectCode().equals("CAP_COST_AT_MOST")
+                    && a.def().param(0).equals(action)
+                    && ssrScopeApplies(a, a.def().param(2), unit)) {
+                cost = Math.min(cost, a.def().intParam(1));
             }
         }
         return cost;
@@ -722,6 +744,16 @@ final class InfoText {
             sb.append(String.join(", ", countText)).append("), base CAP ")
                     .append(scenario.baseCap().getOrDefault(side, 0));
             if (baggage > 0) sb.append(", ").append(baggage).append(" baggage train(s)");
+            List<String> namedUnits = new ArrayList<>();
+            for (ScenarioDef.UnitSpec u : scenario.units()) {
+                if (u.side().equals(side) && u.name() != null) {
+                    namedUnits.add(u.name() + " (" + u.type().code()
+                            + " at " + HexGrid.label(u.hex()) + ")");
+                }
+            }
+            if (!namedUnits.isEmpty()) {
+                sb.append("\n  Named units: ").append(String.join("; ", namedUnits));
+            }
             sb.append("\n  Leaders: ").append(leaders.isEmpty() ? "none" : String.join("; ", leaders));
             sb.append('\n');
         }
