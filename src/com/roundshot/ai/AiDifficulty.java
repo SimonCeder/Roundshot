@@ -11,7 +11,9 @@ package com.roundshot.ai;
  */
 public enum AiDifficulty {
     NORMAL("AI (Normal)", 900),
-    HARD("AI (Hard)", 3000);
+    HARD("AI (Hard)", 3000),
+    /** Experimental: Hard search with a much wider deterministic work tier. */
+    MASTER("AI (Master, experimental)", 10000);
 
     private final String label;
     private final int defaultBudgetMillis;

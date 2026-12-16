@@ -708,26 +708,41 @@ public final class AiSelfTest {
         ExactThreat.Result second = ExactThreat.analyse(crowded, red, 8, w);
         check(first.equals(second), "exact threat: deterministic");
 
-        // Knobs: default is the proxy, bit for bit (golden values taken
+        // Knobs: knob 0 is the proxy, bit for bit (golden values taken
         // from the code before exact threat existed); opponent-only and
-        // both-sides are different evaluations, per player.
+        // both-sides are different evaluations, per player. The default
+        // is 0.8 since the held-out run, so the golden weights say 0
+        // explicitly.
         GameState golden = stateOf.apply(
                 "terrain G5 ENTRENCHMENT facing 3\n"
                 + "unit RED LI mp 4 vp 1 nationality REDNAT at F5\n"
                 + "unit RED CV mp 3 vp 1 nationality REDNAT at E6\n"
                 + "unit BLUE EL mp 4 vp 2 nationality BLUENAT at G5\n"
                 + "unit BLUE AR mp 2 vp 1 nationality BLUENAT at H5\n");
-        Plan redPlan = Plan.build(golden, red, w, AiHints.ForSide.NONE);
-        check(Math.abs(Evaluator.evaluate(golden, red, redPlan, w)
+        AiWeights proxyW = w.withOverrides(Map.of("exactThreat", 0.0,
+                "exactThreatOwn", 0.0));
+        Plan redPlan = Plan.build(golden, red, proxyW, AiHints.ForSide.NONE);
+        check(Math.abs(Evaluator.evaluate(golden, red, redPlan, proxyW)
                         - -3.664142800000) < 1e-9,
                 "exact threat off: proxy evaluation unchanged for RED, got "
-                        + Evaluator.evaluate(golden, red, redPlan, w));
-        Plan bluePlan = Plan.build(golden, blue, w, AiHints.ForSide.NONE);
-        check(Math.abs(Evaluator.evaluate(golden, blue, bluePlan, w)
+                        + Evaluator.evaluate(golden, red, redPlan, proxyW));
+        Plan bluePlan = Plan.build(golden, blue, proxyW, AiHints.ForSide.NONE);
+        check(Math.abs(Evaluator.evaluate(golden, blue, bluePlan, proxyW)
                         - 3.466642800000) < 1e-9,
                 "exact threat off: proxy evaluation unchanged for BLUE");
-        check(w.exactThreat() == 0 && w.exactThreatOwn() == 0,
-                "exact threat: default off");
+        check(w.exactThreat() == 0.8 && w.exactThreatOwn() == 0,
+                "exact threat: default 0.8, opponent threat only");
+        // oldhard is the frozen control: AiBench forces both knobs to 0
+        // whatever it is handed, and touches no other kind or weight.
+        AiWeights oldHard = AiBench.effectiveWeights(AiBench.Kind.OLD_HARD,
+                w.withOverrides(Map.of("exactThreatOwn", 0.6)));
+        check(oldHard.exactThreat() == 0 && oldHard.exactThreatOwn() == 0
+                        && oldHard.asMap().equals(proxyW.asMap()),
+                "exact threat: oldhard forced to the proxy, other weights kept");
+        check(AiBench.effectiveWeights(AiBench.Kind.HARD, w).equals(w)
+                        && AiBench.effectiveWeights(AiBench.Kind.NORMAL, w).equals(w)
+                        && AiBench.effectiveWeights(AiBench.Kind.MASTER, w).equals(w),
+                "exact threat: Normal, Hard and Master keep the default");
         AiWeights opponentOnly = w.withOverrides(Map.of("exactThreat", 0.6));
         AiWeights both = w.withOverrides(Map.of("exactThreat", 0.6, "exactThreatOwn", 0.6));
         check(opponentOnly.exactThreat() == 0.6 && opponentOnly.exactThreatOwn() == 0
@@ -735,7 +750,7 @@ public final class AiSelfTest {
                         && opponentOnly.asMap().containsKey("exactThreat")
                         && java.util.Arrays.asList(AiWeights.KEYS).contains("exactThreatOwn"),
                 "exact threat: per-player weight keys round-trip");
-        double proxy = Evaluator.evaluate(golden, red, redPlan, w);
+        double proxy = Evaluator.evaluate(golden, red, redPlan, proxyW);
         double opp = Evaluator.evaluate(golden, red, redPlan, opponentOnly);
         double bothEval = Evaluator.evaluate(golden, red, redPlan, both);
         check(opp != proxy && bothEval != opp,
