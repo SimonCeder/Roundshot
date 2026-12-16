@@ -104,7 +104,7 @@ unit Russia HU mp 2 vp 0.5 nationality RUSSIA at C1
 leader-move-limit Charles 1
 immobile Russia GR throughTurn 6
 
-victory Sweden vp-at-least 7
+victory Sweden vp-at-least 6
 victory Sweden hold-hex K4
-victory Russia vp-at-least 10
+victory Russia vp-at-least 11
 timeout BOTH_LOSE

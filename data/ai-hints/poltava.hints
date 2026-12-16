@@ -1,23 +1,24 @@
-side SWEDEN aggression 1.3
-side SWEDEN main-effort-hexes K4
-side SWEDEN key-hexes C4 F6
-side RUSSIA key-hexes K4 L3 L5
+side Sweden aggression 1.35
+side Sweden main-effort-hexes K4
+side Sweden key-hexes K4 L3 L5
+side Russia key-hexes K4 L3 L5
 # Historical plan (the scenario-list toggle): the coup as biases, never
-# scripted moves. Phase 1 is the time-boxed night march past the redoubts
-# while Russian CAP is still low; phase 2 is the camp centre itself, with
-# a deadline and a loss budget. Either phase can be abandoned for the
-# fallback, which keeps playing for the VP and the camp at lower
-# aggression instead of feeding a failed coup.
-side SWEDEN phase 1 name past_the_redoubts until-turn 4 max-loss-vp 4.0
-side SWEDEN phase 1 main-effort-hexes C4 F6
-side SWEDEN phase 1 avoid-hexes D6
-side SWEDEN phase 1 aggression 1.45
-side SWEDEN phase 2 name into_the_camp until-hex-cleared H2 deadline-turn 11 max-loss-vp 4.0
-side SWEDEN phase 2 main-effort-hexes K4
-side SWEDEN phase 2 key-hexes K4 L3 L5
-side SWEDEN phase 2 aggression 1.5
-side SWEDEN phase fallback name score_the_vp
-side SWEDEN phase fallback main-effort-hexes E5
-side SWEDEN phase fallback avoid-hexes K4
-side SWEDEN phase fallback aggression 1.15
+# scripted moves. On this map the camp is 10-12 hexes from the Swedish
+# infantry and formed infantry moves one hex an activation, so a phase
+# spent reducing the western redoubts leaves no turns for the camp.
+# Phase 1 therefore marches past/through the redoubt line toward the
+# open ground south-west of the camp while Russian CAP is low; phase 2
+# is K4 itself, with a deadline late enough for infantry to arrive and
+# a loss budget. Abandonment drops to the VP fallback.
+side Sweden phase 1 name past_the_redoubts until-turn 6 max-loss-vp 5.0
+side Sweden phase 1 main-effort-hexes H6
+side Sweden phase 1 avoid-hexes C4 D6 D7 E5 F6
+side Sweden phase 1 aggression 1.45
+side Sweden phase 2 name into_the_camp until-hex-cleared K4 deadline-turn 15 max-loss-vp 6.0
+side Sweden phase 2 main-effort-hexes K4
+side Sweden phase 2 key-hexes K4 L3 L5
+side Sweden phase 2 aggression 1.55
+side Sweden phase fallback name score_the_vp
+side Sweden phase fallback main-effort-hexes F6
+side Sweden phase fallback aggression 1.15
 notes "Swedish coup bias: past the redoubts into the camp; biases only, never scripted"

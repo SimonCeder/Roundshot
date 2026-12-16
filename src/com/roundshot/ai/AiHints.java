@@ -221,7 +221,10 @@ public final class AiHints {
     public ForSide forSide(String scenarioName, Side side) {
         Map<String, ForSide> sides = byScenario.get(normalize(scenarioName));
         if (sides == null) return ForSide.NONE;
-        ForSide specific = sides.get(side.name());
+        // Side names match case-insensitively: the editor writes "Sweden"
+        // where a hand-written hints file may say "SWEDEN", and a silent
+        // miss turns the whole historical plan off (Poltava 2026-12-16).
+        ForSide specific = sides.get(normalize(side.name()));
         return specific != null ? specific : sides.getOrDefault("", ForSide.NONE);
     }
 
@@ -285,7 +288,8 @@ public final class AiHints {
                     warnings.add(file.getFileName() + ":" + lineNo + ": side line too short");
                     continue;
                 }
-                target = sides.computeIfAbsent(tokens[1], k -> new Mutable());
+                target = sides.computeIfAbsent(normalize(tokens[1]),
+                        k -> new Mutable());
                 i = 2;
             }
             final Mutable targetFinal = target;

@@ -188,6 +188,28 @@ public final class AiSelfTest {
         check(Plan.build(far, red, AiWeights.defaults(), oneHex)
                         .mainEffortHexes().equals(java.util.Set.of(HexGrid.parse("H2"))),
                 "single main-effort hint hex is the distance anchor");
+
+        // A standalone OR hold-hex (no VP conjunct) pulls too, including
+        // from more than nine infantry activations away: both the
+        // conjunct-only gate and the old distance cap made the first
+        // marches toward Poltava's camp worth nothing (2026-12-16).
+        String standalone = template
+                .replace("victory-all RED hold-hex H2", "victory RED hold-hex H2")
+                .replace("victory-all RED vp-at-least 4\n", "");
+        java.util.function.Function<String, GameState> standaloneOf = hex ->
+                new Engine(DataLoader.parseScenario("coup2.scenario",
+                        standalone.replace("INFHEX", hex)
+                                .replace("BLUEUNIT", blueOnHex)),
+                        data.charts(), new SeededRng(7)).state();
+        GameState veryFar = standaloneOf.apply("A8");
+        GameState lessFar = standaloneOf.apply("C7");
+        check(Evaluator.evaluate(lessFar, red,
+                        Plan.build(lessFar, red, AiWeights.defaults(), oneHex),
+                        AiWeights.defaults())
+                        > Evaluator.evaluate(veryFar, red,
+                                Plan.build(veryFar, red, AiWeights.defaults(), oneHex),
+                                AiWeights.defaults()),
+                "standalone hold-hex pulls infantry from beyond nine activations");
     }
 
     private static void testEnginePrerequisites(DataLoader.LoadedData data) {

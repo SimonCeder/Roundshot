@@ -303,7 +303,10 @@ public final class Evaluator {
                     case ESCORT -> 0.0; // exit gradient below governs
                     default -> 0.13;
                 };
-                term -= w.position() * pull * Math.min(activations(state, u, d), 9)
+                // Cap at the board diameter, not below it: a cap of 9
+                // made the first marches of infantry 10-12 activations
+                // from the objective worth exactly nothing.
+                term -= w.position() * pull * Math.min(activations(state, u, d), 16)
                         * (0.85 + 0.15 * plan.aggression());
             } else if (analysis.isAttackerLike() && u.unitClass() != UnitClass.CANNONS) {
                 term -= w.position() * 0.040 * Math.min(nearestEnemy, 7);
@@ -435,7 +438,8 @@ public final class Evaluator {
     }
 
     /**
-     * A hex a victory-all group requires, priced as mass on the way
+     * A hold-hex a victory group names -- a victory-all conjunct or a
+     * standalone OR path that wins by itself -- priced as mass on the way
      * there rather than as a binary held/not-held bonus. The binary term
      * alone is invisible to a search a few activations deep: nothing
      * paid for the six infantry marches before the assault, and the
@@ -450,7 +454,7 @@ public final class Evaluator {
     private static double requiredHexTerm(GameState state, Side side,
                                           WinModel.SideAnalysis a) {
         Hex hex = a.holdHex();
-        if (hex == null || Double.isNaN(a.holdHexVpThreshold())) return 0;
+        if (hex == null) return 0;
         double urgency = 0.80 + 0.70 * a.timeFraction();
         double term = 0;
         for (Unit u : state.units()) {
@@ -463,7 +467,7 @@ public final class Evaluator {
             };
             holding *= 0.55 + 0.45 * ((double) u.mp() / u.startMp());
             term -= 0.13 * holding
-                    * Math.min(activations(state, u, dist(u.hex(), hex)), 9);
+                    * Math.min(activations(state, u, dist(u.hex(), hex)), 16);
         }
         if (WinModel.holdsHex(state, side, hex)) term += 0.9;
         return urgency * term;
