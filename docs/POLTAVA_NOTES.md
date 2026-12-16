@@ -60,3 +60,29 @@ Uncertainties: redoubt geometry (T versus V) is reconstruction, garrison
 and camp strengths are ranges in the sources, and unit composition is a
 design compression. Named units are used where well attested; division
 labels are groupings, not exact orders of battle.
+
+## Redux measurements (2026-12-16)
+
+Simon's redux map and forces were kept as designed. Three AI defects were
+found first: the editor's "Sweden" did not match the hints file's "SWEDEN"
+(case-sensitive lookup, so the historical plan was silently off, and its
+phase 2 still named the old map's H2); a standalone OR hold-hex got no
+distance gradient, only a victory-all conjunct did; and distance gradients
+were capped at 9 activations while the camp is 10-12 from the Swedish
+infantry, so the first marches scored nothing. Hints now march past the
+redoubts toward H6, then K4 with a turn-15 deadline and loss budgets.
+
+Normal mirror, camp hexes K4/L3/L4/L5/M3/M5. Baseline n=40 (seeds 81000+):
+Sweden 0, both lose 32, Russia 8, camp attacks in 0 games. Hard baseline
+n=20: 0/17/3, camp attacks 0. Hints alone: camp attacks 5/40. Generic AI
+fixes plus hints: camp attacks 18/40, but Sweden 3, both 13, Russia 24 at
+the original 7/10 VP thresholds. The only scenario change is therefore the
+thresholds, Sweden 6 VP and Russia 11 VP (K4 alone still wins): screening
+n=40 Sweden 15, both 14, Russia 11, camp attacks 20/40; held-out n=60
+(seeds 83000+) Sweden 24, both 21, Russia 15, Swedish share 0.575
+[0.449, 0.692], camp attacks 25/60, first camp attack mean turn 12.6,
+infantry marches 31.6/game. K4 itself was rarely taken (0/60 held-out);
+most Swedish wins are VP wins in games where the camp is threatened late.
+Hard remains Russian-leaning in a small control (n=12: Sweden 1, both 3,
+Russia 8, camp attacks 4/12), so the balance claim is for Normal mirror,
+not every tier or a human.
