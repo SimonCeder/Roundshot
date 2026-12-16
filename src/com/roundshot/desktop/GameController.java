@@ -130,13 +130,15 @@ final class GameController {
 
     /** Who controls a side: hotseat human, or the AI at a difficulty. */
     enum SideControl {
-        HUMAN("Human"), AI_NORMAL("AI (Normal)"), AI_HARD("AI (Hard)");
+        HUMAN("Human"), AI_NORMAL("AI (Normal)"), AI_HARD("AI (Hard)"),
+        AI_MASTER("AI (Master, experimental)");
         private final String label;
         SideControl(String label) { this.label = label; }
         String label() { return label; }
         boolean isAi() { return this != HUMAN; }
         AiDifficulty difficulty() {
-            return this == AI_HARD ? AiDifficulty.HARD : AiDifficulty.NORMAL;
+            return this == AI_MASTER ? AiDifficulty.MASTER
+                    : this == AI_HARD ? AiDifficulty.HARD : AiDifficulty.NORMAL;
         }
     }
 
@@ -235,7 +237,7 @@ final class GameController {
         aiPlayers = new AiPlayer[2];
         for (int i = 0; i < 2; i++) {
             if (controls[i].isAi()) {
-                aiPlayers[i] = controls[i].difficulty() == com.roundshot.ai.AiDifficulty.HARD
+                aiPlayers[i] = controls[i].difficulty() != com.roundshot.ai.AiDifficulty.NORMAL
                         ? new SearchAi(scenario.sides().get(i),
                                 controls[i].difficulty(), newSeed,
                                 AiWeights.defaults(), hints(), historicalPlan)

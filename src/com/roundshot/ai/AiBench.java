@@ -33,13 +33,15 @@ import java.util.concurrent.Future;
  * [--hints-a dir|none] [--hints-b dir|none]}
  * Kinds: {@code random}, {@code greedy} (no-plan ablation), {@code normal},
  * {@code hard}/{@code search} (new search-tier AI), {@code oldhard}
- * (frozen legacy Hard for A/B testing). Each seed plays both side assignments, so
+ * (frozen legacy Hard for A/B testing; exact threat is forced off for it,
+ * whatever the weights say, so the control keeps the distance proxy),
+ * {@code master} (experimental wider-work Hard). Each seed plays both side assignments, so
  * games = seeds x 2 x scenarios. Results are from kind A's perspective.
  */
 public final class AiBench {
     private AiBench() {}
 
-    public enum Kind { RANDOM, GREEDY, NORMAL, HARD, OLD_HARD }
+    public enum Kind { RANDOM, GREEDY, NORMAL, HARD, MASTER, OLD_HARD }
 
     public record GameResult(String scenario, Side aSide, long seed, int outcome,
                              double vpMargin, int turns, int commands,
@@ -156,6 +158,7 @@ public final class AiBench {
             case "greedy" -> Kind.GREEDY;
             case "normal" -> Kind.NORMAL;
             case "hard", "search" -> Kind.HARD;
+            case "master" -> Kind.MASTER;
             case "oldhard", "old-hard", "legacy-hard" -> Kind.OLD_HARD;
             default -> throw new IllegalArgumentException("Unknown AI kind: " + text);
         };
@@ -166,15 +169,31 @@ public final class AiBench {
         return makePlayer(kind, side, aiSeed, weights, hints, true);
     }
 
+    /**
+     * Weights a kind actually plays with. OLD_HARD is the frozen control:
+     * exact threat postdates it, so both knobs are forced to 0 here rather
+     * than left to the defaults (0.8 since the held-out run) or a weights
+     * file. Every other kind plays the weights as given.
+     */
+    public static AiWeights effectiveWeights(Kind kind, AiWeights weights) {
+        return kind == Kind.OLD_HARD
+                ? weights.withOverrides(Map.of("exactThreat", 0.0,
+                        "exactThreatOwn", 0.0))
+                : weights;
+    }
+
     public static AiPlayer makePlayer(Kind kind, Side side, long aiSeed,
                                       AiWeights weights, AiHints hints,
                                       boolean historicalPlan) {
+        weights = effectiveWeights(kind, weights);
         return switch (kind) {
             case RANDOM -> new RandomAi(side, aiSeed);
             case GREEDY -> RoundshotAi.noPlanGreedy(side, aiSeed, weights);
             case NORMAL -> new RoundshotAi(side, AiDifficulty.NORMAL, aiSeed, weights,
                     hints, historicalPlan);
             case HARD -> new SearchAi(side, AiDifficulty.HARD, aiSeed,
+                    weights, hints, historicalPlan);
+            case MASTER -> new SearchAi(side, AiDifficulty.MASTER, aiSeed,
                     weights, hints, historicalPlan);
             case OLD_HARD -> new RoundshotAi(side, AiDifficulty.HARD, aiSeed,
                     weights, hints, historicalPlan);
@@ -296,8 +315,11 @@ public final class AiBench {
                         + " seed " + seed + " turn " + state.turn());
             }
             AiPlayer player = players.get(decider);
-            long budget = state.pending() != null
-                    ? Math.min(budgetMillis, 400) : budgetMillis;
+            // Master always gets its 10 s deadline; the bench budget is
+            // the other player's, so Master vs Hard is a tier comparison.
+            Kind deciderKind = decider.equals(aSide) ? kindA : kindB;
+            long budget = state.pending() != null ? Math.min(budgetMillis, 400)
+                    : deciderKind == Kind.MASTER ? 10000 : budgetMillis;
             long t0 = System.nanoTime();
             Command choice = player.choose(state.copyForSimulation(), legal, budget);
             long millis = (System.nanoTime() - t0) / 1_000_000;

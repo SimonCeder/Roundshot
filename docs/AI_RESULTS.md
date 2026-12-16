@@ -352,3 +352,54 @@ need the local 13-scenario set. Next steps, in order: tune the weight
 (0.4-0.9) and re-check CAP left at turn end, a larger held-out Hard run,
 skirmish in the enumerator if its 3.5% is ever worth the latency, and only
 then a default decision.
+
+### Weight tuning, held-out Hard, and an experimental Master tier (2026-12-16)
+
+Normal tuning on fresh seeds 76000-76014 (195 clusters, 390 games per
+weight, same local 13-scenario set, hints on, 250 ms, opponent threat
+only): 0.4 scored 0.591 [0.546, 0.636], 0.5 0.626 [0.582, 0.668],
+0.6 0.622 [0.577, 0.665], 0.7 0.655 [0.609, 0.697], 0.8 0.649
+[0.608, 0.688], 0.9 0.678 [0.635, 0.722]. Because 0.9 was the edge of
+the planned range, 1.1 was also run: 0.644 [0.603, 0.682]. Paired
+cluster differences do not separate 0.7-0.9 (0.9 minus 0.8: +0.029
+[-0.008, +0.067]), so 0.8 was chosen as the middle of the plateau
+rather than the noisy peak. Behaviour on 78 Normal games per weight
+showed no passivity at 0.8: 6.17 infantry marches against the proxy
+mirror's 6.42/6.15, 17.60 combat commands against 14.94/14.67, 34.65
+adjacent pairs, 1.727 CAP left per turn (mirror 1.724/1.726) and mean
+infantry distance 2.27 against 2.36/2.39. The earlier CAP-left worry
+was mostly the proxy opponent's CAP, not the exact side's.
+
+Held-out Hard at 0.8, fresh seeds 77000-77052, 689 clusters, 1,378
+games, paired side swaps: **0.656 [0.632, 0.679], VP margin +0.97**,
+bench decision means 251 ms against the proxy's 73 ms under three
+threads on a slow shared VM. The shipped Kalisz alone was neutral
+(0.514 over 106 games) and one local scenario was slightly negative,
+so the pooled local set is not proof for every shipped scenario. On
+the owner's machine the term was not noticeable in play, probably
+thinking during animations; the VM tail is not his experience. Normal
+therefore keeps its deliberately deterministic fixed work for now:
+`scoreAll` supports a deadline, but truncating Normal would make
+choices machine-dependent and candidate-order biased, which is not
+worth it without a felt delay.
+
+Raising Hard's budget alone buys almost nothing: work tiers stop
+growing at 1.5 s (28 samples, 46 candidates, fixed winner's-curse and
+continuation sizes), so 10 s is only a later deadline stop. The
+experimental Master tier is therefore more deterministic work, not a
+larger number: 60 samples, 70 candidates, 16 finalists, wider screen,
+six winner's-curse finalists at 40 samples, and a continuation over
+8 roots and 8 samples with a wider inner policy, still one extra
+activation (two measured negative earlier). Master against Hard, both
+at exactThreat 0.8, Hard at its 3 s UI budget, seeds 78000-78004,
+65 clusters, 130 games: **0.515 [0.454, 0.577], VP +0.23**, at bench
+decision means 1,834 ms against 285 ms, p95 about 5.3-5.9 s on the VM
+and one 16.5 s decision, so the 10 s deadline is a safety stop checked
+between units of work, not a hard cap. That is no evidence of a
+further gain at about 6.5x the decision time; Master is labelled
+experimental in the UI and the bench (`--a master`). On the held-out
+result the owner made exactThreat 0.8 the default for Normal and Hard
+(Master inherits it); `oldhard` explicitly forces both exact-threat
+knobs to 0 in AiBench, so the frozen control keeps the distance proxy
+bit for bit, and a weights file with `exactThreat=0` restores the
+proxy for any other kind.

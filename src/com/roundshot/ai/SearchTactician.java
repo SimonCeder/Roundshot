@@ -44,6 +44,7 @@ public final class SearchTactician {
     private final AiHints hints;
     private final SeededRng rng;
     private final boolean historicalPlan;
+    private final boolean master;
     private Command pendingReducedAction;
 
     // A/B knobs (system properties; defaults are the validated behaviour,
@@ -92,10 +93,16 @@ public final class SearchTactician {
 
     public SearchTactician(AiWeights weights, AiHints hints, SeededRng rng,
                      boolean historicalPlan) {
+        this(weights, hints, rng, historicalPlan, false);
+    }
+
+    public SearchTactician(AiWeights weights, AiHints hints, SeededRng rng,
+                     boolean historicalPlan, boolean master) {
         this.weights = weights;
         this.hints = hints;
         this.rng = rng;
         this.historicalPlan = historicalPlan;
+        this.master = master;
     }
 
     public record Candidate(Command command, int capCost, double prescore,
@@ -146,8 +153,10 @@ public final class SearchTactician {
                     + Math.max(Math.max(30, budgetMillis), cfgInt("rs.deadlineFloorMs", 1000)) * 1_000_000L;
         }
         try {
-        int greedySamples = budgetMillis >= 1500 ? 28 : budgetMillis >= 600 ? 24 : 20;
-        int greedyCap = budgetMillis >= 1500 ? 46 : budgetMillis >= 600 ? 44 : 40;
+        // Master is more deterministic work, not just a larger deadline:
+        // above 1.5 s the ordinary tiers stop growing.
+        int greedySamples = master ? 60 : budgetMillis >= 1500 ? 28 : budgetMillis >= 600 ? 24 : 20;
+        int greedyCap = master ? 70 : budgetMillis >= 1500 ? 46 : budgetMillis >= 600 ? 44 : 40;
         List<Scored> scored = scoreAll(state, legal, side, plan,
                 greedySamples, greedyCap, deadlineEpochMillis());
         if (scored.isEmpty()) return legal.get(0);
@@ -163,8 +172,11 @@ public final class SearchTactician {
         }
         // 2) Blend an end-of-own-turn continuation value for the top roots.
         if (legal.size() > 2 && state.capAvailable() > 0 && !pastDeadline()) {
-            Map<Command, Double> follow = followTurnValues(state, legal, side, plan, scored,
-                    4, 4, 2, 8, cfgInt("rs.extraActs", 1));
+            Map<Command, Double> follow = master
+                    ? followTurnValues(state, legal, side, plan, scored,
+                            8, 8, 4, 16, cfgInt("rs.extraActs", 1))
+                    : followTurnValues(state, legal, side, plan, scored,
+                            4, 4, 2, 8, cfgInt("rs.extraActs", 1));
             if (!follow.isEmpty()) {
                 double fMean = follow.values().stream()
                         .mapToDouble(Double::doubleValue).average().orElse(0.0);
@@ -293,7 +305,7 @@ public final class SearchTactician {
     private Map<Command, Double> reevaluate(GameState state, List<Command> legal,
                                          Side side, Plan plan, List<Scored> scored) {
         Map<Command, Double> out = new HashMap<>();
-        int k = Math.min(3, scored.size());
+        int k = Math.min(master ? 6 : 3, scored.size());
         if (k <= 1) {
             if (k == 1) out.put(scored.get(0).candidate().command(), scored.get(0).score());
             return out;
@@ -303,7 +315,7 @@ public final class SearchTactician {
             if (c instanceof Command.UseCapReduction u) reducible.add(u.unitId());
         }
         double baseEval = eval(state, side, plan);
-        int samples = 20;
+        int samples = master ? 40 : 20;
         long[] seeds = sampleSeeds(samples);
         double varianceK = varianceCoefficient(plan);
         InitiativePricing initiative = new InitiativePricing(state, side, plan, weights);
@@ -521,7 +533,7 @@ public final class SearchTactician {
         for (Candidate candidate : candidates) {
             Command prelude = preludeFor(candidate, reducible);
             Candidate priced = priced(candidate, prelude);
-            int n = candidate.combat() ? Math.min(4, samples) : 2;
+            int n = candidate.combat() ? Math.min(master ? 8 : 4, samples) : (master ? 4 : 2);
             long[] seeds = java.util.Arrays.copyOf(sampleSeeds,
                     Math.min(n, sampleSeeds.length));
             double[] evals = InitiativePricing.isBaselineEndTurn(state,
@@ -545,7 +557,7 @@ public final class SearchTactician {
             return screened;
         }
         List<Scored> out = new ArrayList<>();
-        int finalists = Math.min(10, screened.size());
+        int finalists = Math.min(master ? 16 : 10, screened.size());
         // The best attacks by exact reaction expectation are finalists
         // however their few screen samples fell (see ReactionPricing).
         Set<Command> exactCombat = screened.stream()
@@ -569,7 +581,7 @@ public final class SearchTactician {
             Candidate priced = priced(candidate, prelude);
             int n = candidate.combat()
                             || candidate.command() instanceof Command.Rally ? samples
-                    : candidate.command() instanceof Command.MoveUnit ? 5 : 3;
+                    : candidate.command() instanceof Command.MoveUnit ? (master ? 10 : 5) : (master ? 6 : 3);
             long[] seeds = java.util.Arrays.copyOf(sampleSeeds,
                     Math.min(n, sampleSeeds.length));
             double[] evals = InitiativePricing.isBaselineEndTurn(state,

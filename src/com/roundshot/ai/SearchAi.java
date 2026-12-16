@@ -56,8 +56,10 @@ public final class SearchAi implements AiPlayer {
         this.weights = weights;
         this.hints = hints;
         this.rng = new SeededRng(aiSeed ^ (side.name().hashCode() * 0x9E3779B97F4A7C15L)
-                ^ (difficulty.ordinal() * 0x2545F4914F6CDD1DL));
-        this.tactician = new SearchTactician(weights, hints, rng, historicalPlan);
+                // Master shares Hard's stream: the tier is more work only.
+                ^ ((difficulty == AiDifficulty.MASTER ? AiDifficulty.HARD : difficulty).ordinal() * 0x2545F4914F6CDD1DL));
+        this.tactician = new SearchTactician(weights, hints, rng, historicalPlan,
+                difficulty == AiDifficulty.MASTER);
     }
 
     @Override public Side side() { return side; }
@@ -79,12 +81,13 @@ public final class SearchAi implements AiPlayer {
         Command choice;
         tactician.startDeadline(budgetMillis);
         if (state.pending() != null) {
-            int samples = budgetMillis >= 1500 ? 24 : budgetMillis >= 600 ? 12 : 9;
+            int samples = difficulty == AiDifficulty.MASTER ? 48
+                    : budgetMillis >= 1500 ? 24 : budgetMillis >= 600 ? 12 : 9;
             int option = tactician.choosePendingOption(state, side, plan,
                     samples, rng.state() + state.turn() * 131L, 0);
             choice = new Command.ResolveDecision(
                     Math.min(option, legal.size() - 1));
-        } else if (difficulty == AiDifficulty.HARD) {
+        } else if (difficulty == AiDifficulty.HARD || difficulty == AiDifficulty.MASTER) {
             choice = tactician.chooseSearch(state, legal, side, plan, budgetMillis);
         } else {
             long deadline = System.currentTimeMillis() + Math.max(30, budgetMillis);

@@ -27,7 +27,7 @@ public record AiWeights(
         double replyBlend,    // Hard: weight on opponent-reply score vs greedy
         double initiative,    // value of acting first next turn (seize pricing)
         double exactThreat,   // legal next-turn threat replacing the exposure proxy:
-                              // weight on the OPPONENT's threat (0 = proxy, the default)
+                              // weight on the OPPONENT's threat (0 = proxy)
         double exactThreatOwn) { // weight on this side's OWN legal threat; 0 = opponent
                               // threat only (half the latency, no double count of
                               // attacks the simulation already prices). Both-sides
@@ -50,9 +50,10 @@ public record AiWeights(
                 0.55,  // desperation
                 0.50,  // replyBlend (centred pooled reply estimator; screened 0.30/0.50/0.70)
                 1.00,  // initiative (scales InitiativePricing; unvalidated, no tuning run yet)
-                0.00,  // exactThreat: off until a validated win (docs/AI_RESULTS.md);
-                       // 0.5-0.7 is the tuning start the diagnostic supports, since
-                       // capped legal threat overestimates chosen attacks ~1.35x
+                0.80,  // exactThreat: middle of the 0.7-0.9 tuning plateau;
+                       // held-out Hard 0.656 [0.632, 0.679], 689 clusters
+                       // (docs/AI_RESULTS.md). oldhard forces 0 in AiBench,
+                       // so the frozen control keeps the proxy
                 0.00); // exactThreatOwn: opponent threat only unless set
     }
 
