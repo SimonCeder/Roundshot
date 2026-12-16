@@ -1,105 +1,110 @@
 scenario Poltava
 turns 16
-first SWEDEN
+first Sweden
 provisional false
 date 1709-07-08
-subtitle The Coup Before Dawn
-background In the summer of 1709 the Swedish army in Ukraine was hungry, short of ammunition and far from home, and Charles XII lay wounded in the foot. Before dawn on 8 July Rehnskiold led the field army north against the Russian fortified camp, hoping to pass the redoubts in the dark and strike Peter's much larger army before it could deploy outside its ramparts. The Swedish artillery was left behind for speed; only a few light guns came forward.
-background New redoubts, lost columns and unclear orders consumed the morning. Some Swedish battalions stormed works in series, others bypassed them and drove back the Russian dragoons, and then the army waited while Peter formed his infantry and guns in the open. This scenario starts with the advance, without the town of Poltava. Sweden's path is the original coup, through or past the redoubts and into the camp before Russian numbers tell; a formed daylight battle favours Russia.
-side SWEDEN baseCap 5
-side RUSSIA baseCap 2
-cap-schedule RUSSIA fromTurn 4 baseCap 4
-cap-schedule RUSSIA fromTurn 8 baseCap 6
-ssr SWEDEN INFANTRY_WITH_PIKES
-ssr SWEDEN BAYONET_DOCTRINE
-ssr RUSSIA RIGID_ARTILLERY
-ssr RUSSIA ELUSIVE_LIGHT_HORSE types=HU
-immobile RUSSIA GR throughTurn 16
+subtitle The Redoubts that broke the Caroleans
+background By 1709, Charles XII's Swedish army had been campaigning in Ukraine for over a year, lured south by Hetman Mazepa's promise of Cossack support and the hope of linking up with Ottoman forces. The campaign had gone badly: winter had ravaged the army, reinforcements had failed to arrive, and Charles found himself deep in hostile territory with a dwindling force. Peter the Great, meanwhile, had rebuilt and modernized the Russian army and now moved to bring the Swedes to battle at Poltava, where Charles was besieging the town.
+background Peter chose his ground carefully, constructing a line of six redoubts that would break up any Swedish attack and expose their columns to flanking fire. Charles, despite being wounded and unable to lead from the front, ordered his army to attack through the redoubts, hoping to break through and scatter the Russians. The redoubts did their work: the Swedish columns became disordered as they attempted to bypass them, and the Russian infantry and artillery poured fire into the gaps. The Swedish cavalry, the arm of decision in so many battles, was unable to break through, and the infantry assault faltered. Peter's decision to fight a defensive battle on prepared ground, rather than seek an open-field encounter, neutralized Swedish tactical superiority and turned Poltava into a slaughter; the Swedish army was destroyed, Charles fled to Ottoman territory, and the iniative in the Great Northern War turned to the Russians.
+side Sweden baseCap 5
+side Russia baseCap 1
+cap-schedule Russia fromTurn 8 baseCap 6
+cap-schedule Russia fromTurn 4 baseCap 4
+ssr Sweden INFANTRY_WITH_PIKES
+ssr Sweden BAYONET_DOCTRINE
+ssr Russia RIGID_ARTILLERY
+ssr Russia ELUSIVE_LIGHT_HORSE
 
-terrain A3 WOODS
-terrain A4 WOODS
-terrain A5 WOODS
-terrain B3 WOODS
-terrain B4 WOODS
-terrain B5 WOODS
-terrain C4 WOODS
-terrain K3 WOODS
-terrain K4 WOODS
-terrain K5 WOODS
-terrain L3 WOODS
-terrain L4 WOODS
-terrain L5 WOODS
-terrain M5 WOODS
-terrain M7 WOODS
-terrain M1 RIVER
-terrain M3 RIVER
-terrain L1 SWAMP
-terrain L2 SWAMP
+terrain A1 WOODS
+terrain B1 SWAMP
+terrain C1 WOODS
+terrain A2 WOODS
+terrain B2 SWAMP
+terrain C2 WOODS
+terrain C3 WOODS
+terrain L3 ENTRENCHMENT facing 2
+terrain M3 ENTRENCHMENT facing 1
+terrain C4 ENTRENCHMENT facing 4
+terrain K4 ENTRENCHMENT facing 3
 terrain E5 ENTRENCHMENT facing 4
-terrain G5 ENTRENCHMENT facing 4
-terrain I5 ENTRENCHMENT facing 5
-terrain G6 ENTRENCHMENT facing 4
-terrain G7 ENTRENCHMENT facing 4
-terrain I6 ENTRENCHMENT facing 5
-terrain G2 ENTRENCHMENT facing 4
-terrain H2 ENTRENCHMENT facing 4
-terrain I2 ENTRENCHMENT facing 5
-terrain H3 ENTRENCHMENT facing 4
-vphex H2 2
-vphex G2 1
-vphex I2 1
-vphex G5 1
+terrain L5 ENTRENCHMENT facing 4
+terrain M5 ENTRENCHMENT facing 5
+terrain D6 ENTRENCHMENT facing 4
+terrain F6 ENTRENCHMENT facing 4
+terrain D7 ENTRENCHMENT facing 4
+terrain G7 WOODS
+terrain H7 WOODS
+terrain J7 WOODS
+terrain K7 WOODS
+terrain L7 TOWN
+terrain M7 RIVER
+terrain G8 WOODS
+terrain H8 WOODS
+terrain I8 WOODS
+terrain J8 WOODS
+terrain K8 WOODS
+terrain L8 RIVER
+terrain G9 WOODS
+terrain H9 WOODS
+terrain I9 WOODS
+terrain J9 WOODS
+terrain K9 WOODS
+terrain L9 RIVER
+terrain M9 SWAMP
+impassable RIVER
+overstack A7
+overstack A8
+overstack B8
+overstack C9
+overstack D9
+overstack E9
 
-leader SWEDEN Rehnskiold rating 2 subordinateRating 2 role ARMY_COMMANDER nationality SWEDEN charismatic false at G9
-leader SWEDEN Charles_XII rating 3 subordinateRating 3 role SUBORDINATE nationality SWEDEN charismatic true at H8
-leader-move-limit Charles_XII 1
-leader SWEDEN Lewenhaupt rating 2 subordinateRating 2 role SUBORDINATE nationality SWEDEN charismatic false at F8
-leader SWEDEN Creutz rating 2 subordinateRating 2 role SUBORDINATE nationality SWEDEN charismatic false at J8
-leader SWEDEN Roos rating 1 subordinateRating 1 role SUBORDINATE nationality SWEDEN charismatic false at I8
-unit SWEDEN EL mp 4 vp 2 nationality SWEDEN at G8 name="Livgardet I"
-unit SWEDEN EL mp 3 vp 2 nationality SWEDEN at H8 name="Livgardet II"
-unit SWEDEN LI mp 3 vp 1 nationality SWEDEN at E8 name="Skaraborg and Kalmar"
-unit SWEDEN LI mp 3 vp 1 nationality SWEDEN at F8 name="Uppland and Ostergotland"
-unit SWEDEN LI mp 3 vp 1 nationality SWEDEN at I8 name="Vasterbotten"
-unit SWEDEN LI mp 3 vp 1 nationality SWEDEN at E9 name="Vastmanland"
-unit SWEDEN LI mp 3 vp 1 nationality SWEDEN at F9 name="Narke-Varmland"
-unit SWEDEN LI mp 3 vp 1 nationality SWEDEN at H9 name="Dal"
-unit SWEDEN LI mp 3 vp 1 nationality SWEDEN at I9 name="Jonkoping"
-unit SWEDEN CV mp 3 vp 1 nationality SWEDEN at D8 name="Guard cavalry and Drabants"
-unit SWEDEN CV mp 3 vp 1 nationality SWEDEN at C8 name="Smaland and Norra Skanska"
-unit SWEDEN CV mp 3 vp 1 nationality SWEDEN at J8 name="Ostgota and Abo"
-unit SWEDEN DR mp 3 vp 1 nationality SWEDEN at D9 name="Life Dragoons"
-unit SWEDEN DR mp 3 vp 1 nationality SWEDEN at K8 name="Ducker and Taube dragoons"
-unit SWEDEN DR mp 2 vp 1 nationality SWEDEN at K9 name="Hielm and Gyllenstierna dragoons"
-unit SWEDEN HU mp 2 vp 0.5 nationality SWEDEN at B8 name="Wallachians"
+leader Sweden Rehnskiöld rating 2 subordinateRating 1 role ARMY_COMMANDER nationality SWEDEN charismatic false at B9
+leader Russia Peter rating 3 subordinateRating 1 role ARMY_COMMANDER nationality RUSSIA charismatic true at L4
+leader Sweden Charles rating 3 subordinateRating 3 role SUBORDINATE nationality SWEDEN charismatic false at A9
+leader Sweden Lewenhaupt rating 2 subordinateRating 2 role SUBORDINATE nationality SWEDEN charismatic false at D9
+leader Russia Sheremetev rating 2 subordinateRating 2 role SUBORDINATE nationality RUSSIA charismatic false at M3
+leader Russia Menshikov rating 2 subordinateRating 2 role SUBORDINATE nationality RUSSIA charismatic false at M5
+unit Sweden EL mp 4 vp 2 nationality SWEDEN at C9 name="Livgardet I"
+unit Sweden EL mp 3 vp 2 nationality SWEDEN at D9 name="Livgardet II"
+unit Sweden LI mp 3 vp 1 nationality SWEDEN at A8 name="Västmanland"
+unit Sweden LI mp 3 vp 1 nationality SWEDEN at A8 name="Närke-Värmland"
+unit Sweden LI mp 3 vp 1 nationality SWEDEN at C9 name="Dalregementet"
+unit Sweden LI mp 3 vp 1 nationality SWEDEN at D9 name="Kalmar/Skaraborg"
+unit Sweden LI mp 3 vp 1 nationality SWEDEN at B8 name="Uppland/Östergötland"
+unit Sweden LI mp 3 vp 1 nationality SWEDEN at B8 name="Västerbotten"
+unit Sweden CV mp 3 vp 1 nationality SWEDEN at E9 name="Drabanterna"
+unit Sweden CV mp 3 vp 1 nationality SWEDEN at A6 name="Småland"
+unit Sweden CV mp 3 vp 1 nationality SWEDEN at A7 name="Åbo"
+unit Sweden DR mp 2 vp 1 nationality SWEDEN at A7
+unit Sweden DR mp 2 vp 1 nationality SWEDEN at E9
+unit Sweden HU mp 2 vp 0.5 nationality SWEDEN at K9 name="Valacker"
+unit Russia GR mp 3 vp 0 nationality RUSSIA at D7
+unit Russia GR mp 3 vp 0 nationality RUSSIA at D6
+unit Russia GR mp 3 vp 0 nationality RUSSIA at E5
+unit Russia GR mp 3 vp 1 nationality RUSSIA at F6
+unit Russia GR mp 3 vp 0 nationality RUSSIA at C4
+unit Russia EL mp 4 vp 2 nationality RUSSIA at L4 name="Preobrazhenski/Semenovski"
+unit Russia LI mp 4 vp 1 nationality RUSSIA at L5
+unit Russia LI mp 4 vp 1 nationality RUSSIA at M5
+unit Russia LI mp 4 vp 1 nationality RUSSIA at K4
+unit Russia LI mp 4 vp 1 nationality RUSSIA at L3
+unit Russia LI mp 4 vp 1 nationality RUSSIA at M3
+unit Russia DR mp 3 vp 1 nationality RUSSIA at D4
+unit Russia DR mp 3 vp 1 nationality RUSSIA at F5
+unit Russia DR mp 3 vp 1 nationality RUSSIA at D3
+unit Russia DR mp 3 vp 1 nationality RUSSIA at E4
+unit Russia DR mp 3 vp 1 nationality RUSSIA at G5
+unit Russia AR mp 2 vp 0 nationality RUSSIA at F6
+unit Russia AR mp 2 vp 0 nationality RUSSIA at C4
+unit Russia AR mp 2 vp 1 nationality RUSSIA at L3
+unit Russia AR mp 2 vp 1 nationality RUSSIA at L5
+unit Russia HU mp 2 vp 0.5 nationality RUSSIA at C1
 
-leader RUSSIA Peter rating 3 subordinateRating 3 role ARMY_COMMANDER nationality RUSSIA charismatic true at H2
-leader RUSSIA Sheremetev rating 2 subordinateRating 2 role SUBORDINATE nationality RUSSIA charismatic false at G2
-leader RUSSIA Menshikov rating 2 subordinateRating 2 role SUBORDINATE nationality RUSSIA charismatic true at J4
-leader RUSSIA Bauer rating 2 subordinateRating 2 role SUBORDINATE nationality RUSSIA charismatic false at H4
-unit RUSSIA GR mp 2 vp 0.5 nationality RUSSIA at G7 name="Forward redoubt garrison"
-unit RUSSIA GR mp 3 vp 0.5 nationality RUSSIA at G5 name="Redoubt garrison, centre"
-unit RUSSIA GR mp 3 vp 0.5 nationality RUSSIA at I5 name="Redoubt garrison, east"
-unit RUSSIA EL mp 4 vp 2 nationality RUSSIA at H2 name="Preobrazhenski and Semenovski Guards"
-unit RUSSIA LI mp 4 vp 1 nationality RUSSIA at G2 name="Golitsyn division I"
-unit RUSSIA LI mp 4 vp 1 nationality RUSSIA at I2 name="Repnin division I"
-unit RUSSIA LI mp 4 vp 1 nationality RUSSIA at H3 name="Hallart division I"
-unit RUSSIA LI mp 4 vp 1 nationality RUSSIA at G1 name="Golitsyn division II"
-unit RUSSIA LI mp 4 vp 1 nationality RUSSIA at H1 name="Golitsyn division III"
-unit RUSSIA LI mp 4 vp 1 nationality RUSSIA at I1 name="Repnin division II"
-unit RUSSIA LI mp 4 vp 1 nationality RUSSIA at F2 name="Hallart division II"
-unit RUSSIA LI mp 4 vp 1 nationality RUSSIA at J2 name="Repnin division III"
-unit RUSSIA LI mp 4 vp 1 nationality RUSSIA at J3 name="Camp reserve"
-unit RUSSIA DR mp 3 vp 1 nationality RUSSIA at F4 name="Dragoons, west"
-unit RUSSIA DR mp 3 vp 1 nationality RUSSIA at H4 name="Dragoons, centre"
-unit RUSSIA DR mp 2 vp 1 nationality RUSSIA at D4 name="Dragoons, far west"
-unit RUSSIA DR mp 2 vp 1 nationality RUSSIA at J4 name="Dragoons, east"
-unit RUSSIA AR mp 2 vp 1 nationality RUSSIA at H2 name="Camp artillery"
-unit RUSSIA AR mp 2 vp 1 nationality RUSSIA at H4 name="Field and horse artillery"
-unit RUSSIA HU mp 2 vp 0.5 nationality RUSSIA at B2 name="Skoropadsky Cossacks"
+leader-move-limit Charles 1
+immobile Russia GR throughTurn 6
 
-victory-all SWEDEN hold-hex H2
-victory-all SWEDEN vp-at-least 4
-victory SWEDEN vp-at-least 9
-victory RUSSIA vp-at-least 11
-timeout RUSSIA
+victory Sweden vp-at-least 7
+victory Sweden hold-hex K4
+victory Russia vp-at-least 10
+timeout BOTH_LOSE
