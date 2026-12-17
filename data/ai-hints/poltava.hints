@@ -22,3 +22,12 @@ side Sweden phase fallback name score_the_vp
 side Sweden phase fallback main-effort-hexes F6
 side Sweden phase fallback aggression 1.15
 notes "Swedish coup bias: past the redoubts into the camp; biases only, never scripted"
+side Russia phase 1 name let_the_redoubts_work until-turn 7
+side Russia phase 2 name counterstroke deadline-turn 16 max-loss-vp 4.0
+side Russia phase 2 main-effort-hexes H6
+side Russia phase 2 key-hexes H6
+side Russia phase 2 aggression 1.45
+side Russia phase fallback name back_to_the_camp
+side Russia phase fallback main-effort-hexes K4
+side Russia phase fallback key-hexes K4 L3 L5
+side Russia phase fallback aggression 1.0

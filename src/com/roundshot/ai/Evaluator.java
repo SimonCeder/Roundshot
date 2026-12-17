@@ -228,7 +228,15 @@ public final class Evaluator {
                     boolean protectedSide = false;
                     if (facing != null) {
                         for (Unit e : enemy) {
-                            if (HexGrid.acrossHexsides(u.hex(), facing, e.hex())) {
+                            // Protection only counts against an enemy who
+                            // can actually reach the works soon. Paying the
+                            // full entrenchment bonus against an army ten
+                            // hexes away made leaving a camp a bigger
+                            // evaluation loss than a whole march toward the
+                            // main effort could repay, so camp garrisons
+                            // never counterattacked (Poltava 2026-12-16).
+                            if (dist(u.hex(), e.hex()) <= 3
+                                    && HexGrid.acrossHexsides(u.hex(), facing, e.hex())) {
                                 protectedSide = true;
                                 break;
                             }

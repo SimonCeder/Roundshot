@@ -86,3 +86,36 @@ most Swedish wins are VP wins in games where the camp is threatened late.
 Hard remains Russian-leaning in a small control (n=12: Sweden 1, both 3,
 Russia 8, camp attacks 4/12), so the balance claim is for Normal mirror,
 not every tier or a human.
+
+## Russian counterstroke (2026-12-16)
+
+Simon observed in AI-vs-AI that the Russians also stayed in the camp too
+much. He was right about the camp, not the whole army: Normal mirror n=40
+(seeds 85000+) the dragoons and redoubts fought (51.6 Russian attacks and
+12.1 close/charge commands per game), but of the 8 camp-start units only
+0.43 per game ever voluntarily left, in 13/40 games, first exit mean turn
+13.2; 6.68 camp units per game never moved, artillery never left, CAP left
+at Russian turn end 1.66. Baseline on those seeds: Sweden 10, both 19,
+Russia 11, Swedish camp attacks 23/40.
+
+Cause: Russia is MUTUAL (attacker-like, 11 VP, both lose on timeout) and
+had no phases, only camp key hexes. Worse, the evaluator paid the full
+entrenchment bonus if any enemy lay across the protected hexsides, at any
+distance, on top of the key-hex bonus: leaving the works lost more than a
+march toward the main effort repaid. Hints alone (counterstroke from turn
+8 toward H6) only reached 0.73 exits/game; stronger aggression reached
+0.68 and made Sweden 0.700. The generic fix pays full entrenchment cover
+only against an enemy within 3 hexes. With the counterstroke phase
+(deadline, 4 VP loss budget, camp fallback; biases only): screening n=40
+Sweden 17, both 8, Russia 15, share 0.525, 4.38 camp infantry out per
+game in 40/40, first exit turn 7.3, camp-unit attacks outside 4.08/game,
+artillery stays. Held-out n=60 (seeds 86000+): Sweden 28, both 11, Russia
+21, share 0.558 [0.433, 0.677], exits 4.30/game in 59/60, first exit 7.4,
+CAP left 0.67, garrison at end 3.72.
+
+Trade-off, plainly: Swedish attacks on camp hexes fall to 3/60 held-out,
+because the Russian infantry meets them in front of the camp instead of
+waiting in it; K4 was entered in 2/60. A later sortie (turn 12) was
+measured and rejected: both lose in 34/40. Hard n=12 is Swedish-leaning
+(7/3/2, exits 4.08/game). Kalisz has no entrenchment, so the generic term
+cannot affect it (17-7 on the screening seeds). No scenario data changed.
