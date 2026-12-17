@@ -177,7 +177,8 @@ public final class Tactician {
             double sd = stdDev(evals, mean);
             double score = (mean - baseEval) - plan.lambda() * candidate.capCost()
                     + varianceK * sd + 0.0005 * candidate.prescore()
-                    + initiative.adjustment(candidate.command(), candidate.capCost());
+                    + initiative.adjustment(candidate.command(), candidate.capCost())
+                    - plan.avoidAttackPenalty(candidate.command());
             screened.add(new Scored(candidate, score, mean, sd));
             if (System.currentTimeMillis() > deadlineMillis
                     && screened.size() >= 8) break;
@@ -223,7 +224,8 @@ public final class Tactician {
             double sd = stdDev(evals, mean);
             double score = (mean - baseEval) - plan.lambda() * candidate.capCost()
                     + varianceK * sd + 0.0005 * candidate.prescore()
-                    + initiative.adjustment(candidate.command(), candidate.capCost());
+                    + initiative.adjustment(candidate.command(), candidate.capCost())
+                    - plan.avoidAttackPenalty(candidate.command());
             out.add(new Scored(candidate, score, mean, sd));
             if (System.currentTimeMillis() > deadlineMillis) {
                 out.addAll(screened.subList(i + 1, screened.size()));
@@ -415,7 +417,8 @@ public final class Tactician {
                         playGreedyTurn(engine, opponent, opponentPlan, seed + 31, deadline, 3, 18);
                     }
                     sums[r] += Evaluator.evaluate(engine.state(), side, plan, weights)
-                            - plan.lambda() * scored.candidate().capCost();
+                            - plan.lambda() * scored.candidate().capCost()
+                            - plan.avoidAttackPenalty(scored.candidate().command());
                     counts[r]++;
                 }
             }

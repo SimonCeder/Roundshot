@@ -333,7 +333,8 @@ public final class SearchTactician {
             double sd = stdDev(evals, mean);
             double score = (mean - baseEval) - plan.lambda() * priced.capCost()
                     + varianceK * sd + 0.0005 * priced.prescore()
-                    + initiative.adjustment(c.command(), priced.capCost());
+                    + initiative.adjustment(c.command(), priced.capCost())
+                    - plan.avoidAttackPenalty(c.command());
             out.put(c.command(), score);
         }
         return out;
@@ -372,7 +373,8 @@ public final class SearchTactician {
             double sd = stdDev(evals, mean);
             double score = (mean - baseEval) - plan.lambda() * priced.capCost()
                     + varianceK * sd
-                    + initiative.adjustment(cmd, priced.capCost());
+                    + initiative.adjustment(cmd, priced.capCost())
+                    - plan.avoidAttackPenalty(cmd);
             if (score > bestScore) { bestScore = score; best = cmd; }
         }
         return best;
@@ -546,7 +548,8 @@ public final class SearchTactician {
             double sd = stdDev(evals, mean);
             double score = (mean - baseEval) - plan.lambda() * priced.capCost()
                     + varianceK * sd + 0.0005 * priced.prescore()
-                    + initiative.adjustment(candidate.command(), priced.capCost());
+                    + initiative.adjustment(candidate.command(), priced.capCost())
+                    - plan.avoidAttackPenalty(candidate.command());
             screened.add(new Scored(candidate, score, mean, sd));
             if (System.currentTimeMillis() > deadlineMillis
                     && screened.size() >= 8) break;
@@ -594,7 +597,8 @@ public final class SearchTactician {
             double sd = stdDev(evals, mean);
             double score = (mean - baseEval) - plan.lambda() * priced.capCost()
                     + varianceK * sd + 0.0005 * priced.prescore()
-                    + initiative.adjustment(candidate.command(), priced.capCost());
+                    + initiative.adjustment(candidate.command(), priced.capCost())
+                    - plan.avoidAttackPenalty(candidate.command());
             out.add(new Scored(candidate, score, mean, sd));
             if (System.currentTimeMillis() > deadlineMillis) {
                 out.addAll(screened.subList(i + 1, screened.size()));
