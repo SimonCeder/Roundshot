@@ -14,12 +14,13 @@ It is **not affiliated with, endorsed by, or derived from the artwork
 or text of any published game**. If you enjoy this style of game, please
 support e.g. *Horse & Musket* series: <https://hollandspiele.com> 
 
-## Included scenario
+## Included scenarios
 
-One original
-test scenario ships with the engine: **Kalisz, 29 October 1706** — Mardefelt's Swedish corps and
-its Polish-Lithuanian allies behind the Prosna against the
-Saxon-Russian-Sandomierz coalition. The engine is data-driven: add your own
+Two original scenarios ship with the engine: **Kalisz, 29 October
+1706** — Mardefelt's Swedish corps and its Polish-Lithuanian allies
+behind the Prosna against the Saxon-Russian-Sandomierz coalition — and
+**Poltava, 8 July 1709**, the Swedish morning advance through the
+Russian redoubts toward the fortified camp. The engine is data-driven: add your own
 scenarios as text files under `data/scenarios/` (see `docs/DATA_FORMAT.md`),
 or write them in the built-in scenario editor (`./run.sh editor`, or
 Game → Scenario editor in the game; see `docs/SCENARIO_EDITOR.md`):
@@ -88,8 +89,7 @@ action, automatic reactions included, to completion inside each simulation. Its 
 depend only on the budget value, not wall-clock time, so an AI seed
 reproduces the same decisions against a deterministic opponent. The
 previous Hard is kept for A/B benchmarking as `oldhard` (the harness calls
-the new AI `hard`). Per-scenario hint files (`data/ai-hints/`, none
-shipped) can bias either AI; hints are never a script. Benchmark protocol
+the new AI `hard`). Per-scenario hint files (`data/ai-hints/`) can bias either AI; hints are never a script. Benchmark protocol
 and holdout evidence are in `docs/AI_RESULTS.md`.
 
 ## Repository layout
@@ -109,12 +109,19 @@ and holdout evidence are in `docs/AI_RESULTS.md`.
 
 ## Licensing and provenance
 
-Code is MIT-licensed (see `LICENSE`). Data, graphics and sound have
-separate terms:
+Open engine, own content. The engine is MIT-licensed (see `LICENSE`):
+source code (`src/`), `tools/`, `run.sh`, the functional chart and rule
+data in `data/charts/`, and the technical documentation and file
+formats. It can be run and built on without the bundled content.
 
-- **Graphics** (`assets/cleanroom/`): original artwork generated for this
-  project from written briefs; no published game's art is included.
-- **Sound** (`assets/sfx/`): Pixabay, under the Pixabay Content License,
-  used as part of the game; see `assets/sfx/README.md`.
-- **Scenario/chart data** (`data/`): the Kalisz scenario is original to
-  this project. Chart values are functional game data.
+The bundled content is not MIT: scenarios (`data/scenarios/`), AI hints
+(`data/ai-hints/`), scenario texts and research notes (such as
+`docs/POLTAVA_NOTES.md`), artwork in `assets/cleanroom/` (generated for
+this project from written briefs; no published game's art is included),
+and the Roundshot name. You may use it to play the game for your own
+purposes, but not redistribute or sell it. Original scenarios of your
+own are welcome, including commercial ones. See `CONTENT.md` for the
+exact boundary and `CONTRIBUTING.md` for contribution terms.
+
+Sound (`assets/sfx/`) is Pixabay material under the Pixabay Content
+License, used as part of the game; see `assets/sfx/README.md`.

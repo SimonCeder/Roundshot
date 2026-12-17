@@ -20,6 +20,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Note: this license covers the source code. Game data, graphics and sound
-under data/ and assets/ have separate provenance and terms; see README.md
-and assets/sfx/README.md.
+
+Scope: this MIT license covers the open engine only: the source code
+(src/), tools/, run.sh, the functional chart and rule data in
+data/charts/, and the technical documentation and file formats
+(docs/DATA_FORMAT.md, docs/RULES_SPEC.md, docs/SCENARIO_EDITOR.md,
+docs/GRAPHICS.md, docs/AI_RESULTS.md).
+
+It does not cover the bundled game content (scenarios, AI hints,
+scenario texts and research notes, artwork, or the Roundshot name) or
+the Pixabay sound effects. See CONTENT.md and assets/sfx/README.md.
