@@ -1,6 +1,7 @@
 package com.roundshot.ai;
 
 import com.roundshot.core.BaggageTrain;
+import com.roundshot.core.Command;
 import com.roundshot.core.GameState;
 import com.roundshot.core.Hex;
 import com.roundshot.core.HexGrid;
@@ -62,6 +63,25 @@ public record Plan(
             return mainEffortHex == null ? 99 : HexGrid.distance(hex, mainEffortHex);
         }
         return mainEffortHexes.stream().mapToInt(h -> HexGrid.distance(hex, h)).min().orElse(99);
+    }
+
+    /**
+     * Score penalty for attacking a plan avoid-hex. Avoid used to price
+     * only occupying the hex, so a plan that said "march past the
+     * redoubts" still spent some 27 CAP a game shooting their 0-VP
+     * garrisons (Poltava, measured 2026-12-17: 16 of 36 Swedish attack
+     * commands targeted the five redoubts). The material term barely
+     * values a 0-VP unit, but reducing the exact-threat term and the
+     * enemy position terms still paid more than a march, at a CAP shadow
+     * price around 0.05. A bias, not a wall: a decisive blow can pay it.
+     */
+    public double avoidAttackPenalty(Command command) {
+        Hex target = null;
+        if (command instanceof Command.Fire c) target = c.targetHex();
+        else if (command instanceof Command.CloseCombat c) target = c.targetHex();
+        else if (command instanceof Command.Charge c) target = c.targetHex();
+        else if (command instanceof Command.Skirmish c) target = c.targetHex();
+        return target != null && avoidHexes.contains(target) ? 2.0 : 0.0;
     }
 
     public Role roleOf(int unitId) {
