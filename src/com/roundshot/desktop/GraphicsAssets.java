@@ -379,17 +379,24 @@ final class GraphicsAssets {
         return image("unit." + type.code());
     }
 
-    /** Leader image: clean-room portrait by name, else generic by rating. */
+    /** Leader image: clean-room portrait by name, else the shared leader icon. */
     BufferedImage counter(Leader leader) {
         return leaderCounter(leader.name(), leader.rating());
     }
 
-    /** Leader portrait by name/rating alone (editor drafts have specs). */
+    /**
+     * Leader portrait by name/rating alone (editor drafts have specs).
+     * A leader with a named portrait set ({@code leader.<name>} in
+     * cleanroom.properties) uses it; every other leader uses the shared
+     * leader icon — {@code unit.leader}, which by convention is
+     * {@code units/unit_leader.png} and can be pointed elsewhere in
+     * cleanroom.properties. The rating no longer selects art.
+     */
     BufferedImage leaderCounter(String name, int rating) {
         if (!present) return null;
         BufferedImage named = image("leader." + name);
         if (named != null) return named;
-        return image("leader.generic." + rating);
+        return image("unit.leader");
     }
 
     /** Baggage wagon icon. */
@@ -481,7 +488,7 @@ final class GraphicsAssets {
         if (!present) return null;
         if (mode == Mode.CLEANROOM) {
             BufferedImage large = image("leader." + leader.name() + ".large");
-            if (large == null) large = image("leader.generic." + leader.rating() + ".large");
+            if (large == null) large = image("unit.leader.large");
             if (large != null) return large;
         }
         return counter(leader);
