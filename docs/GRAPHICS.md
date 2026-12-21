@@ -74,6 +74,14 @@ terrain.RIVER.bend=terrain/terrain_river_bend_ne.png
 terrain.BRIDGE=terrain/terrain_bridge.png
 ```
 
+Leader art at runtime: a leader with a named portrait set
+(`leader.<name>` in `cleanroom.properties`) uses it; every other
+leader uses the shared leader icon `assets/cleanroom/units/unit_leader.png`
+(key `unit.leader`, overridable in `cleanroom.properties`; the sidebar
+first tries `units/large/unit_leader.png`). The `leader.generic.<rating>`
+portraits remain in the asset set but are no longer an automatic
+fallback.
+
 UI rules: unit icons on a nationality-colour disc with type + MP + VP
 strip; leader portraits with side-colour border and name/rating strip;
 terrain under everything with coordinates centred at the hex bottom.
