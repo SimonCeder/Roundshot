@@ -1,0 +1,109 @@
+scenario Holowczyn
+turns 14
+first Sweden
+provisional false
+date 1708-07-03
+subtitle Charles XII's favorite victory
+side Sweden baseCap 6
+side Russia baseCap 2
+cap-schedule Russia fromTurn 4 baseCap 3
+cap-schedule Russia fromTurn 8 baseCap 4
+ssr Sweden INFANTRY_WITH_PIKES
+ssr Sweden BAYONET_DOCTRINE
+ssr Russia RIGID_ARTILLERY
+ssr Russia ELUSIVE_LIGHT_HORSE
+ssr Russia INFERIOR_HORSEMEN types=HU
+
+terrain F1 RIVER
+terrain E2 TOWN
+terrain F2 BRIDGE
+terrain G2 ENTRENCHMENT facing 3
+terrain I2 TOWN
+terrain G3 RIVER
+terrain H3 WOODS
+terrain J3 WOODS
+terrain A4 WOODS
+terrain B4 WOODS
+terrain D4 HILL
+terrain E4 HILL
+terrain F4 RIVER
+terrain G4 WOODS
+terrain H4 WOODS
+terrain I4 WOODS
+terrain J4 WOODS
+terrain A5 WOODS
+terrain B5 WOODS
+terrain E5 HILL
+terrain F5 RIVER
+terrain G5 SWAMP
+terrain H5 SWAMP
+terrain I5 SWAMP
+terrain J5 WOODS
+terrain K5 WOODS
+terrain A6 WOODS
+terrain B6 WOODS
+terrain E6 TOWN
+terrain F6 RIVER
+terrain G6 SWAMP
+terrain H6 ENTRENCHMENT facing 3
+terrain J6 WOODS
+terrain A7 WOODS
+terrain B7 WOODS
+terrain F7 BRIDGE
+terrain G7 SWAMP
+terrain H7 ENTRENCHMENT facing 3
+terrain A8 WOODS
+terrain B8 WOODS
+terrain E8 RIVER
+terrain G8 HILL
+terrain A9 WOODS
+terrain B9 WOODS
+terrain C9 WOODS
+terrain D9 WOODS
+terrain F9 RIVER
+terrain G9 HILL
+terrain J9 WOODS
+terrain K9 WOODS
+
+baggage Sweden at C5 vp 1 nationality SWEDEN
+
+leader Sweden Charles_XII rating 3 subordinateRating 3 role ARMY_COMMANDER nationality SWEDEN charismatic true at E7
+leader Sweden Rehnskiöld rating 3 subordinateRating 3 role SUBORDINATE nationality SWEDEN charismatic false at D7
+leader Russia Sheremetev rating 2 subordinateRating 2 role ARMY_COMMANDER nationality RUSSIA charismatic false at H2
+leader Russia Repnin rating 1 subordinateRating 1 role SUBORDINATE nationality RUSSIA charismatic false at H7
+leader Russia Goltz rating 1 subordinateRating 1 role SUBORDINATE nationality RUSSIA charismatic false at L8
+leader Russia Menshikov rating 2 subordinateRating 2 role SUBORDINATE nationality RUSSIA charismatic true at H1
+unit Sweden AR mp 2 vp 1 nationality SWEDEN at E4
+unit Sweden AR mp 2 vp 1 nationality SWEDEN at E5
+unit Sweden DR mp 3 vp 1 nationality SWEDEN at E2
+unit Sweden LI mp 4 vp 1 nationality SWEDEN at D8
+unit Sweden LI mp 4 vp 1 nationality SWEDEN at E9
+unit Sweden LI mp 4 vp 1 nationality SWEDEN at E6
+unit Sweden LI mp 4 vp 1 nationality SWEDEN at E7
+unit Sweden EL mp 4 vp 2 nationality SWEDEN at D6
+unit Sweden EL mp 4 vp 2 nationality SWEDEN at D7
+unit Sweden CV mp 3 vp 1 nationality SWEDEN at C8
+unit Sweden CV mp 3 vp 1 nationality SWEDEN at C7
+unit Sweden CV mp 3 vp 1 nationality SWEDEN at D7
+unit Sweden CV mp 3 vp 1 nationality SWEDEN at D8
+unit Sweden HU mp 2 vp 0.5 nationality SWEDEN at E1
+unit Russia LI mp 4 vp 1 nationality RUSSIA at G2
+unit Russia LI mp 4 vp 1 nationality RUSSIA at H3
+unit Russia LI mp 4 vp 1 nationality RUSSIA at G1
+unit Russia DR mp 2 vp 1 nationality RUSSIA at H2
+unit Russia DR mp 2 vp 1 nationality RUSSIA at H1
+unit Russia LI mp 3 vp 1 nationality RUSSIA at G8
+unit Russia LI mp 3 vp 1 nationality RUSSIA at H7
+unit Russia LI mp 3 vp 1 nationality RUSSIA at H6
+unit Russia AR mp 2 vp 1 nationality RUSSIA at G8
+unit Russia AR mp 2 vp 1 nationality RUSSIA at G9
+unit Russia DR mp 3 vp 1 nationality RUSSIA at L8
+unit Russia DR mp 3 vp 1 nationality RUSSIA at M7
+unit Russia DR mp 2 vp 1 nationality RUSSIA at L7
+unit Russia DR mp 2 vp 1 nationality RUSSIA at K8
+unit Russia HU mp 2 vp 0.5 nationality RUSSIA at L9
+unit Russia HU mp 2 vp 0.5 nationality RUSSIA at M9
+
+victory Sweden vp-at-least 6
+victory Russia vp-at-least 6
+timeout Russia

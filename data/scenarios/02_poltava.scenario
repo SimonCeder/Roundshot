@@ -106,5 +106,5 @@ immobile Russia GR throughTurn 6
 
 victory Sweden vp-at-least 6
 victory Sweden hold-hex K4
-victory Russia vp-at-least 11
+victory Russia vp-at-least 10
 timeout BOTH_LOSE
