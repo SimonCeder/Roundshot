@@ -1,0 +1,95 @@
+scenario Gadebusch
+turns 12
+first Sweden
+provisional false
+date 1712-12-20
+subtitle Sweden's last hurrah
+side Sweden baseCap 6
+side Denmark baseCap 4
+ssr Sweden INFANTRY_WITH_PIKES
+ssr Sweden BAYONET_DOCTRINE
+ssr Denmark RIGID_ARTILLERY
+
+terrain G1 SWAMP
+terrain H1 SWAMP
+terrain I1 SWAMP
+terrain J1 RIVER
+terrain K1 SWAMP
+terrain L1 SWAMP
+terrain E2 TOWN
+terrain I2 BRIDGE
+terrain G3 HILL
+terrain I3 RIVER
+terrain J3 SWAMP
+terrain F4 HILL
+terrain H4 SWAMP
+terrain I4 SWAMP
+terrain F5 HILL
+terrain H5 SWAMP
+terrain D6 HILL
+terrain H6 HILL
+terrain E8 WOODS
+terrain F8 WOODS
+terrain B9 SWAMP
+terrain C9 SWAMP
+terrain E9 WOODS
+terrain F9 WOODS
+terrain G9 WOODS
+
+baggage Sweden at M5 vp 1 nationality SWEDEN
+baggage Denmark at C2 vp 1 nationality DENMARK
+
+leader Sweden Stenbock rating 3 subordinateRating 3 role ARMY_COMMANDER nationality SWEDEN charismatic true at I6
+leader Sweden Strömfeldt rating 2 subordinateRating 2 role SUBORDINATE nationality SWEDEN charismatic false at L2
+leader Sweden Dücker rating 1 subordinateRating 1 role SUBORDINATE nationality SWEDEN charismatic false at J9
+leader Denmark Scholten rating 1 subordinateRating 1 role ARMY_COMMANDER nationality DENMARK charismatic false at E2
+leader Denmark Fredrick_IV rating 1 subordinateRating 1 role SUBORDINATE nationality DENMARK charismatic false at E2
+leader Denmark Flemming rating 2 subordinateRating 2 role SUBORDINATE nationality SAXONY charismatic false foreignLeaderExempt true at A8
+unit Sweden EL mp 4 vp 2 nationality SWEDEN at I8 name="Dalregementet"
+unit Sweden LI mp 4 vp 1 nationality SWEDEN at I7 name="Västgöta"
+unit Sweden LI mp 4 vp 1 nationality SWEDEN at H6 name="Södermanland"
+unit Sweden LI mp 4 vp 1 nationality SWEDEN at I5 name="Hälsinge"
+unit Sweden LI mp 4 vp 1 nationality SWEDEN at I4 name="Elfsborg"
+unit Sweden LI mp 4 vp 1 nationality SWEDEN at J3 name="Östgöta"
+unit Sweden AR mp 2 vp 1 nationality SWEDEN at H6
+unit Sweden AR mp 2 vp 1 nationality SWEDEN at I5
+unit Sweden CV mp 3 vp 1 nationality SWEDEN at J2 name="Västgöta Kavalleri"
+unit Sweden CV mp 3 vp 1 nationality SWEDEN at J9 name="Änkedrottningens Livregemente"
+unit Sweden DR mp 3 vp 1 nationality SWEDEN at K2 name="Bremen"
+unit Sweden DR mp 2 vp 1 nationality SWEDEN at L2 name="Strömfeldt's Dragoons"
+unit Sweden DR mp 3 vp 1 nationality SWEDEN at K9 name="Verden"
+unit Denmark EL mp 4 vp 2 nationality DENMARK at G9
+unit Denmark EL mp 4 vp 2 nationality DENMARK at F8
+unit Denmark LI mp 4 vp 1 nationality DENMARK at F5
+unit Denmark LI mp 4 vp 1 nationality DENMARK at F4
+unit Denmark LI mp 4 vp 1 nationality DENMARK at G3
+unit Denmark LI mp 4 vp 1 nationality DENMARK at E2
+unit Denmark AR mp 2 vp 1 nationality DENMARK at F4
+unit Denmark LI mp 3 vp 1 nationality DENMARK at E4
+unit Denmark LI mp 3 vp 1 nationality DENMARK at E5
+unit Denmark GR mp 3 vp 1 nationality DENMARK at D6
+unit Denmark CV mp 3 vp 1 nationality DENMARK at G2
+unit Denmark CV mp 3 vp 1 nationality DENMARK at F2
+unit Denmark CV mp 3 vp 1 nationality DENMARK at F1
+unit Denmark CV mp 3 vp 1 nationality SAXONY at A9
+unit Denmark CV mp 3 vp 1 nationality SAXONY at A7
+unit Denmark DR mp 2 vp 1 nationality SAXONY at A6
+unit Denmark DR mp 2 vp 1 nationality SAXONY at A8
+
+victory Denmark vp-at-least 6
+victory Sweden vp-at-least 6
+timeout Denmark
+
+plan side Sweden aggression 1.35
+plan side Sweden phase 1 name cross_the_radegast until-turn 4 max-loss-vp 4
+plan side Sweden phase 1 main-effort-hexes G2 H2 H3
+plan side Sweden phase 1 key-hexes G2 H2
+plan side Sweden phase 2 name break_the_centre until-hex-cleared F4 deadline-turn 10
+plan side Sweden phase 2 main-effort-hexes F5 F4 G3
+plan side Sweden phase 2 key-hexes F5 F4
+plan side Denmark phase 1 name hold_the_line until-turn 6
+plan side Denmark phase 1 main-effort-hexes F5 F4 G3
+plan side Denmark phase 1 aggression 1
+plan side Denmark phase 2 name saxon_counterstroke deadline-turn 12 max-loss-vp 4
+plan side Denmark phase 2 main-effort-hexes H7 G7
+plan side Denmark phase 2 aggression 1.3
