@@ -6,7 +6,7 @@ date 1708-07-03
 subtitle Charles XII's favorite victory
 side Sweden baseCap 6
 side Russia baseCap 2
-cap-schedule Russia fromTurn 4 baseCap 3
+cap-schedule Russia fromTurn 6 baseCap 3
 cap-schedule Russia fromTurn 8 baseCap 4
 ssr Sweden INFANTRY_WITH_PIKES
 ssr Sweden BAYONET_DOCTRINE
