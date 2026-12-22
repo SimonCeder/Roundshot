@@ -23,6 +23,10 @@ import java.util.stream.Stream;
  * <p>Files live in {@code data/ai-hints/<scenario>.hints} (scenario name
  * lower-cased, spaces as underscores). Every field is optional; a missing
  * file means fully auto-derived defaults, and new scenarios work untouched.
+ * The primary home is now the scenario file itself: its {@code plan}
+ * directives carry the same lines (see {@link #withEmbeddedPlan}), and an
+ * embedded section wins over the .hints file, which remains the fallback
+ * for scenarios without one.
  * A line may be global or side-scoped:
  * <pre>
  * aggression 1.2
@@ -273,10 +277,42 @@ public final class AiHints {
 
     private static Map<String, ForSide> parse(Path file, List<String> warnings)
             throws IOException {
+        return parseLines(Files.readAllLines(file),
+                file.getFileName().toString(), warnings);
+    }
+
+    /**
+     * The embedded-plan twin of {@link #parse(Path, List)}: parses lines
+     * in the hints syntax that came out of a scenario file's {@code plan}
+     * section instead of a .hints file. Same grammar, same warnings.
+     */
+    public static Map<String, ForSide> parseEmbedded(List<String> planLines,
+            String sourceName, List<String> warnings) {
+        return parseLines(planLines, sourceName, warnings);
+    }
+
+    /**
+     * This hints set with one scenario's entry replaced by its embedded
+     * plan section (the scenario file wins over a .hints file of the
+     * same name; the file stays the fallback for scenarios without an
+     * embedded section). Empty plan lines change nothing.
+     */
+    public AiHints withEmbeddedPlan(String scenarioName, List<String> planLines) {
+        if (planLines == null || planLines.isEmpty()) return this;
+        List<String> mergedWarnings = new ArrayList<>(warnings);
+        Map<String, ForSide> sides = parseEmbedded(planLines,
+                scenarioName + " (embedded plan)", mergedWarnings);
+        Map<String, Map<String, ForSide>> copy = new LinkedHashMap<>(byScenario);
+        copy.put(normalize(scenarioName), sides);
+        return new AiHints(copy, List.copyOf(mergedWarnings));
+    }
+
+    private static Map<String, ForSide> parseLines(List<String> rawLines,
+            String sourceName, List<String> warnings) {
         Mutable global = new Mutable();
         Map<String, Mutable> sides = new LinkedHashMap<>();
         int lineNo = 0;
-        for (String raw : Files.readAllLines(file)) {
+        for (String raw : rawLines) {
             lineNo++;
             String line = raw.strip();
             if (line.isEmpty() || line.startsWith("#")) continue;
@@ -285,7 +321,7 @@ public final class AiHints {
             Mutable target = global;
             if (tokens[0].equals("side")) {
                 if (tokens.length < 3) {
-                    warnings.add(file.getFileName() + ":" + lineNo + ": side line too short");
+                    warnings.add(sourceName + ":" + lineNo + ": side line too short");
                     continue;
                 }
                 target = sides.computeIfAbsent(normalize(tokens[1]),
@@ -297,7 +333,7 @@ public final class AiHints {
             List<String> rest = List.of(tokens).subList(i + 1, tokens.length);
             try {
                 if (key.equals("phase")) {
-                    parsePhaseLine(target, rest, file, lineNo, warnings);
+                    parsePhaseLine(target, rest, sourceName, lineNo, warnings);
                     continue;
                 }
                 switch (key) {
@@ -310,11 +346,11 @@ public final class AiHints {
                     case "protect-leader" -> target.protect = rest.get(0);
                     case "target-leader" -> target.target = rest.get(0);
                     case "notes" -> target.notes = String.join(" ", rest);
-                    default -> warnings.add(file.getFileName() + ":" + lineNo
+                    default -> warnings.add(sourceName + ":" + lineNo
                             + ": unknown hints key '" + key + "'");
                 }
             } catch (RuntimeException e) {
-                warnings.add(file.getFileName() + ":" + lineNo + ": " + e.getMessage());
+                warnings.add(sourceName + ":" + lineNo + ": " + e.getMessage());
             }
         }
         Map<String, ForSide> out = new LinkedHashMap<>();
@@ -347,10 +383,10 @@ public final class AiHints {
      * deadline-turn N max-loss-vp X}) or one bias line in the plain syntax.
      */
     private static void parsePhaseLine(Mutable target, List<String> rest,
-                                       Path file, int lineNo,
+                                       String sourceName, int lineNo,
                                        List<String> warnings) {
         if (rest.size() < 2) {
-            warnings.add(file.getFileName() + ":" + lineNo + ": phase line too short");
+            warnings.add(sourceName + ":" + lineNo + ": phase line too short");
             return;
         }
         MutablePhase phase = target.phase(rest.get(0));
@@ -376,7 +412,7 @@ public final class AiHints {
                         case "until-hex-cleared" -> phase.untilHexCleared = HexGrid.parse(value);
                         case "deadline-turn" -> phase.deadlineTurn = Integer.parseInt(value);
                         case "max-loss-vp" -> phase.maxLossVp = Double.parseDouble(value);
-                        default -> warnings.add(file.getFileName() + ":" + lineNo
+                        default -> warnings.add(sourceName + ":" + lineNo
                                 + ": unknown phase condition '" + cond + "'");
                     }
                 }

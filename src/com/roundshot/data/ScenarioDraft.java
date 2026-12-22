@@ -62,6 +62,7 @@ public final class ScenarioDraft {
     private LocalDate date;
     private String subtitle;
     private String background;
+    private final List<String> planLines = new ArrayList<>();
 
     private ScenarioDraft() {}
 
@@ -113,6 +114,7 @@ public final class ScenarioDraft {
         d.date = s.date();
         d.subtitle = s.subtitle();
         d.background = s.background();
+        d.planLines.addAll(s.planLines());
         return d;
     }
 
@@ -129,7 +131,7 @@ public final class ScenarioDraft {
                 vpHexes, ssrAssignments, leaders, units, overstackHexes, victoryGroups, timeout,
                 immobile, hillEffects, impassableTerrain, baggage, terrainEffectOverrides,
                 capSchedule, leaderMoveLimits, fortifiedCityHexes, ignoreEntrenchment,
-                vpHexGroups, exitHexes, ambushAchieved, date, subtitle, background);
+                vpHexGroups, exitHexes, ambushAchieved, date, subtitle, background, planLines);
     }
 
     /**
@@ -251,4 +253,6 @@ public final class ScenarioDraft {
     /** Paragraphs joined by blank lines, as in ScenarioDef. */
     public String background() { return background; }
     public void setBackground(String background) { this.background = background; }
+    /** The embedded AI plan section, as hints-syntax lines (live list). */
+    public List<String> planLines() { return planLines; }
 }

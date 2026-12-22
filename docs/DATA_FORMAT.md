@@ -219,6 +219,11 @@ Semantics, as implemented exactly:
 - Victory is checked after each player turn (RULES_SPEC §12). If both sides satisfy victory at the same check, the engine declares both sides as meeting victory conditions (no single winner) — tie handling remains an open interpretation, so scenario authors should not rely on a tie-break.
 - `timeout` — result if the turn limit (`turns`) is reached with no victory: the named side wins, or `BOTH_LOSE`, or `DRAW`. Exactly once (a duplicate `timeout` line is an error). E.g. `timeout BOTH_LOSE`.
 - `timeout <SIDE> leader-alive <Name>` — **conditional timeout**: the named side wins on time only if the named leader is still alive at the limit; otherwise **both sides lose**. E.g. `timeout SAXONY leader-alive Augustus_II`. The side must be declared and the leader must exist (validation error, or warning if `provisional true`).
+- `plan` — one AI-plan line, as many as the plan needs (§5). Everything
+  after the `plan` keyword is one line of the AI hints grammar, kept
+  verbatim in the parsed `ScenarioDef` and written back in place by
+  `ScenarioWriter`; a scenario without plan lines has no plan. The
+  scenario editor's AI plan tab edits these lines as a form.
 - Every side named in victory/timeout lines must be a declared `side`; every leader named must exist; every hex must be on the board (no M2/M4/M6/M8).
 - `exit-hex <SIDE> <HEX>` — a unit of the side **on that hex** may **escape off the map** as its action: a Move action at the normal Move CAP cost (including any `MOVE_CAP_COST` SSR and CAP reduction), counting as the unit's action for the turn. Immobility bars escape, and a movement-allowance-0 unit cannot escape. The escaped unit is **removed from play, not eliminated**: no VP to the enemy, it does not satisfy `eliminate-all-units`, and it is recorded per side with its type for `escaped-at-least`. The exit step enters no hex, so it **triggers no Ambush** and captures no baggage; ambush/reactions on the way to the exit hex are normal, and leaders/baggage in the hex stay where they are. Several exit hexes per side may be declared; a duplicate side+hex pair or an undeclared side is an error. `legalCommands` enumerates the escape (`Command.EscapeUnit`, saved/replayed as `ESCAPE <unitId>`), and the UI offers it as an action of a unit on the exit hex.
 
@@ -361,46 +366,60 @@ Warnings (accept): `provisional true` scenarios; any `?` value; missing `action`
 
 The validator prints a per-file report and a summary count of incomplete data, so transcription progress is visible at a glance. As shipped: the shipped Kalisz scenario validates complete (`provisional false`, no `?` chart values, 0 warnings).
 
-## 5. AI hints files: `data/ai-hints/*.hints`
+## 5. The AI plan: embedded `plan` directives (and the legacy hints file)
 
-Optional per-scenario biases for the AI plan layer. File name =
-scenario name lower-cased with underscores (`kalisz.hints`). None are
-shipped; the format is documented for scenario authors. Every field is optional; a missing file means
-fully auto-derived defaults, and new scenarios work with no hints.
-Hints are scoring biases, never scripted moves. A line is global or
-side-scoped with a `side <SIDE>` prefix; side scalars override global
-ones when set away from default, hex lists accumulate:
+Optional per-scenario biases for the AI plan layer, carried inside the
+scenario file itself: each plan line is a `plan` directive (§2.9) whose
+remainder is one line of the hints grammar below. Every field is
+optional; no plan lines means fully auto-derived defaults, and new
+scenarios work with no plan. Hints are scoring biases, never scripted
+moves. A line is global or side-scoped with a `side <SIDE>` prefix;
+side scalars override global ones when set away from default, hex
+lists accumulate:
 
 ```
-aggression 1.2                  # pace-pressure multiplier
-lambda-scale 0.8                # CAP shadow-price multiplier
-pace-scale 1.1                  # pace-pressure multiplier (tuning hook)
-main-effort-hexes F5 G5         # preferred attack sector
-key-hexes I5 F7                 # terrain worth holding beyond VP
-avoid-hexes C9 D7               # hexes to stay out of
-protect-leader Mardefelt         # extra caution beyond conjuncts
-target-leader Menshikov       # extra hunt weight
-side SWEDISH_ALLIES key-hexes I5 D7     # side-scoped form
-notes "free text, ignored by the AI"
+plan aggression 1.2                  # pace-pressure multiplier
+plan lambda-scale 0.8                # CAP shadow-price multiplier
+plan pace-scale 1.1                  # pace-pressure multiplier (tuning hook)
+plan main-effort-hexes F5 G5         # preferred attack sector
+plan key-hexes I5 F7                 # terrain worth holding beyond VP
+plan avoid-hexes C9 D7               # hexes to stay out of
+plan protect-leader Mardefelt        # extra caution beyond conjuncts
+plan target-leader Menshikov         # extra hunt weight
+plan side SWEDISH_ALLIES key-hexes I5 D7     # side-scoped form
+plan notes "free text, ignored by the AI"
 ```
 
-Unknown keys/hexes are load warnings (printed by `ai-bench`, checked in
-AiSelfTest), never errors. Hints are biases, never a script.
+Unknown keys/hexes are load warnings (printed by `ai-bench`, checked
+in AiSelfTest), never errors. The scenario editor's **AI plan** tab
+edits the embedded plan as labelled form fields, including board
+picking for the hex lists; saving the scenario saves the plan with it.
+
+**Legacy fallback.** A scenario with no embedded plan still reads
+`data/ai-hints/<scenario>.hints` (file name = scenario name
+lower-cased with underscores, e.g. `kalisz.hints`), in exactly the
+same grammar minus the `plan` keyword. When both exist the embedded
+plan wins for that scenario. The fallback exists so local test data
+written against the old layout keeps working; new plans belong in
+the scenario file. `ai-bench --hints-a/--hints-b <dir>` remains a
+full experiment override and suppresses the embedded plans for that
+run, so A/B comparisons stay clean.
 
 ### Historical phase plans
 
 A side may also define an ordered, phase-sequenced historical plan.
-It only applies while the in-game **Historical plan (AI)** toggle is on
-(scenario list screen; persisted in saves); with the toggle off, only
-the plain hints above apply. Scenarios without phases are unaffected.
+It only applies while the in-game **Historical plan (AI)** toggle is
+on (scenario list screen; persisted in saves); with the toggle off,
+only the plain hints above apply. Scenarios without phases are
+unaffected.
 
 ```
-side SWEDEN phase 1 name redoubts until-hex-cleared G5 deadline-turn 5 max-loss-vp 2.5
-side SWEDEN phase 1 main-effort-hexes G5
-side SWEDEN phase 1 aggression 1.35
-side SWEDEN phase 2 name deploy key-hexes H8
-side SWEDEN phase 2 avoid-hexes I8 J8 K8
-side SWEDEN phase fallback name consolidate aggression 0.95
+plan side SWEDEN phase 1 name redoubts until-hex-cleared G5 deadline-turn 5 max-loss-vp 2.5
+plan side SWEDEN phase 1 main-effort-hexes G5
+plan side SWEDEN phase 1 aggression 1.35
+plan side SWEDEN phase 2 name deploy key-hexes H8
+plan side SWEDEN phase 2 avoid-hexes I8 J8 K8
+plan side SWEDEN phase fallback name consolidate aggression 0.95
 ```
 
 Each phase carries its own biases (same keys as plain hints; scalars
@@ -410,15 +429,16 @@ exit conditions, checked success-first:
 - **Success**: `until-turn N` (active through turn N) and/or
   `until-hex-cleared H` (no living enemy unit on H) — advance to the
   next phase.
-- **Abandonment**: `deadline-turn N` passed or `max-loss-vp X` reached
-  (opponent VP from eliminations since the phase started) before
-  success — drop to the `fallback` phase if defined, else the next
-  phase. Abandoned phases are never re-entered (hysteresis).
+- **Abandonment**: `deadline-turn N` passed or `max-loss-vp X`
+  reached (opponent VP from eliminations since the phase started)
+  before success — drop to the `fallback` phase if defined, else the
+  next phase. Abandoned phases are never re-entered (hysteresis).
 
-`avoid-hexes` (plain or phase) penalise occupying/entering those hexes
-in plan scoring, evaluation and move prescoring — a strong bias, not
-a wall. The active phase shows in the sidebar AI plan one-liner.
-No phase plans are shipped.
+`avoid-hexes` (plain or phase) penalise occupying/entering those
+hexes in plan scoring, evaluation and move prescoring — a strong
+bias, not a wall. The active phase shows in the sidebar AI plan
+one-liner. Holowczyn ships with a phase plan (currently in the
+legacy hints-file form).
 
 ## 6. Saves
 

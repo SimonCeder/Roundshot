@@ -13,6 +13,12 @@ import java.util.Set;
  * and {@code background} (clean-room descriptive text, paragraphs joined
  * by blank lines) are display metadata; any of them may be null when a
  * scenario file does not carry them yet (validator warns).
+ * {@code planLines} is the embedded AI plan section: the scenario file's
+ * {@code plan} directives with the leading {@code plan} token stripped,
+ * each line in the AI hints syntax (docs/DATA_FORMAT.md section 5). The
+ * lines stay uninterpreted here (the AI layer parses them) so the core
+ * never depends on the AI package; an empty list means the scenario
+ * carries no embedded plan and a separate .hints file may still apply.
  */
 public record ScenarioDef(
         String name,
@@ -43,7 +49,8 @@ public record ScenarioDef(
         List<AmbushAchieved> ambushAchieved,
         LocalDate date,
         String subtitle,
-        String background) {
+        String background,
+        List<String> planLines) {
 
     /**
      * When Hill Combat In/Out and Morale Bonus apply (core rule 2: hill
@@ -74,6 +81,7 @@ public record ScenarioDef(
         vpHexGroups = List.copyOf(vpHexGroups);
         exitHexes = List.copyOf(exitHexes);
         ambushAchieved = List.copyOf(ambushAchieved);
+        planLines = List.copyOf(planLines);
     }
 
     /**
