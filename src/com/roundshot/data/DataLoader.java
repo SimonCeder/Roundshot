@@ -342,6 +342,7 @@ public final class DataLoader {
         java.time.LocalDate date = null;
         String subtitle = null;
         List<String> backgroundParagraphs = new ArrayList<>();
+        List<String> planLines = new ArrayList<>();
 
         for (Line line : lines(source, text)) {
             String[] t = line.tokens();
@@ -378,6 +379,15 @@ public final class DataLoader {
                     requireTokens(source, line, 2);
                     backgroundParagraphs.add(
                             String.join(" ", java.util.Arrays.copyOfRange(t, 1, t.length)));
+                }
+                case "plan" -> {
+                    // plan <hints line>: the embedded AI plan section. The
+                    // rest of the line is one line of the AI hints syntax
+                    // (docs/DATA_FORMAT.md section 5), stored uninterpreted;
+                    // com.roundshot.ai.AiHints parses it where hints load.
+                    requireTokens(source, line, 2);
+                    planLines.add(String.join(" ",
+                            java.util.Arrays.copyOfRange(t, 1, t.length)));
                 }
                 case "hill-effects" -> {
                     // hill-effects hill-to-hill (default) | always (scenario override
@@ -822,7 +832,8 @@ public final class DataLoader {
                 impassableTerrain, baggage, terrainEffectOverrides, capSchedule, leaderMoveLimits,
                 fortifiedCityHexes, ignoreEntrenchment, vpHexGroups, exitHexes, ambushAchieved,
                 date, subtitle,
-                backgroundParagraphs.isEmpty() ? null : String.join("\n\n", backgroundParagraphs));
+                backgroundParagraphs.isEmpty() ? null : String.join("\n\n", backgroundParagraphs),
+                planLines);
     }
 
     // -------------------------------------------------------------- validator

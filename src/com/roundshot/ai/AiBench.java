@@ -107,6 +107,16 @@ public final class AiBench {
                             AiHints.normalize(f).equals(AiHints.normalize(s.name()))))
                     .toList();
         }
+        // Embedded plan sections win over the .hints file for their
+        // scenario. An explicit --hints-a/--hints-b directory (or "none")
+        // stays fully in charge of that seat: it is an experiment
+        // override, so the embedded plan does not leak into it.
+        for (ScenarioDef s : scenarios) {
+            if (s.planLines().isEmpty()) continue;
+            if (useHints) hints = hints.withEmbeddedPlan(s.name(), s.planLines());
+            if (hintsADir == null) hintsA = hintsA.withEmbeddedPlan(s.name(), s.planLines());
+            if (hintsBDir == null) hintsB = hintsB.withEmbeddedPlan(s.name(), s.planLines());
+        }
         System.out.printf("ai-bench A=%s B=%s seeds=%d seedBase=%d budgetMs=%d "
                         + "scenarios=%d hints=%s threads=%d%n",
                 kindA, kindB, seeds, seedBase, budgetMillis, scenarios.size(),

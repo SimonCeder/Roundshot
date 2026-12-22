@@ -41,8 +41,12 @@ import java.util.function.Supplier;
  * markers, and every unit, leader and baggage train (a "+n" counter
  * past six pieces, the full hex always listed beside the board).
  *
- * <p>The view always fits the whole 113-hex board; clicks and drags are
- * reported as hexes and the editor decides what the current tool does.
+ * <p>The view starts fitted to the whole 113-hex board; the mouse wheel
+ * zooms in on the cursor (up to {@value #MAX_ZOOM}x, never out past the
+ * fit) and dragging with the middle button pans. Clicks and drags are
+ * reported as hexes and the editor decides what the current tool does;
+ * hex picking goes through the same transform, so it stays exact at
+ * every zoom level.
  */
 final class EditorBoardPanel extends JPanel {
 
@@ -55,6 +59,8 @@ final class EditorBoardPanel extends JPanel {
     private static final Color HEX_OUTLINE = new Color(0x544A38);
     private static final double TERRAIN_BLEED = 1.5;
 
+    static final double MAX_ZOOM = 8.0;
+
     private final Supplier<ScenarioDraft> draft;
     private final Supplier<Hex> selectedHex;
     private final Listener listener;
@@ -63,6 +69,14 @@ final class EditorBoardPanel extends JPanel {
     private double offsetX;
     private double offsetY;
     private Hex lastDragHex;
+    /** 1.0 fits the whole board; the wheel raises it, anchored on the cursor. */
+    private double zoom = 1.0;
+    /** Pan in screen pixels, on top of the centred fit; zero at zoom 1. */
+    private double panX;
+    private double panY;
+    private boolean panning;
+    private int panDragX;
+    private int panDragY;
 
     EditorBoardPanel(Supplier<ScenarioDraft> draft, Supplier<Hex> selectedHex,
                      Listener listener) {
@@ -75,6 +89,14 @@ final class EditorBoardPanel extends JPanel {
         setToolTipText("");
         MouseAdapter mouse = new MouseAdapter() {
             @Override public void mousePressed(MouseEvent e) {
+                if (SwingUtilities.isMiddleMouseButton(e)) {
+                    panning = true;
+                    panDragX = e.getX();
+                    panDragY = e.getY();
+                    setCursor(java.awt.Cursor.getPredefinedCursor(
+                            java.awt.Cursor.MOVE_CURSOR));
+                    return;
+                }
                 Hex hex = hexAt(e.getX(), e.getY());
                 lastDragHex = hex;
                 if (hex != null) {
@@ -82,16 +104,85 @@ final class EditorBoardPanel extends JPanel {
                 }
             }
             @Override public void mouseDragged(MouseEvent e) {
+                if (panning) {
+                    panBy(e.getX() - panDragX, e.getY() - panDragY);
+                    panDragX = e.getX();
+                    panDragY = e.getY();
+                    return;
+                }
                 Hex hex = hexAt(e.getX(), e.getY());
                 if (hex != null && !hex.equals(lastDragHex)) {
                     lastDragHex = hex;
                     listener.hexTouched(hex, SwingUtilities.isRightMouseButton(e), true);
                 }
             }
-            @Override public void mouseReleased(MouseEvent e) { lastDragHex = null; }
+            @Override public void mouseReleased(MouseEvent e) {
+                lastDragHex = null;
+                if (panning) {
+                    panning = false;
+                    setCursor(null);
+                }
+            }
         };
         addMouseListener(mouse);
         addMouseMotionListener(mouse);
+        addMouseWheelListener(e -> {
+            zoomAt(e.getX(), e.getY(),
+                    Math.exp(-e.getPreciseWheelRotation() * 0.12));
+            e.consume();
+        });
+    }
+
+    double zoom() { return zoom; }
+    double panX() { return panX; }
+    double panY() { return panY; }
+
+    /** Back to the fitted whole-board view. */
+    void resetView() {
+        zoom = 1.0;
+        panX = 0;
+        panY = 0;
+        repaint();
+    }
+
+    /**
+     * Zooms by {@code factor} around a panel pixel, so the hex under the
+     * cursor stays under the cursor. Zooming back out to the fit recentres.
+     */
+    void zoomAt(int x, int y, double factor) {
+        computeView();
+        double boardX = (x - offsetX) / scale;
+        double boardY = (y - offsetY) / scale;
+        double newZoom = Math.max(1.0, Math.min(MAX_ZOOM, zoom * factor));
+        if (newZoom == zoom) return;
+        zoom = newZoom;
+        if (zoom == 1.0) {
+            panX = 0;
+            panY = 0;
+        }
+        computeView();
+        panX += x - (offsetX + boardX * scale);
+        panY += y - (offsetY + boardY * scale);
+        clampPan();
+        repaint();
+    }
+
+    /** Pans by a screen-pixel delta (middle-button drag); a fitted board cannot pan. */
+    void panBy(int dx, int dy) {
+        if (zoom == 1.0) return;
+        panX += dx;
+        panY += dy;
+        clampPan();
+        repaint();
+    }
+
+    private void clampPan() {
+        Dimension board = BoardPanel.preferredBoardSize();
+        computeView();
+        double maxX = board.width * scale;
+        double maxY = board.height * scale;
+        panX = Math.max(-maxX, Math.min(maxX, panX));
+        panY = Math.max(-maxY, Math.min(maxY, panY));
     }
 
     /** Hex under a panel pixel, or null off the board. */
@@ -105,9 +196,9 @@ final class EditorBoardPanel extends JPanel {
         Dimension board = BoardPanel.preferredBoardSize();
         int w = Math.max(1, getWidth());
         int h = Math.max(1, getHeight());
-        scale = Math.min(w / (double) board.width, h / (double) board.height);
-        offsetX = (w - board.width * scale) / 2.0;
-        offsetY = (h - board.height * scale) / 2.0;
+        scale = Math.min(w / (double) board.width, h / (double) board.height) * zoom;
+        offsetX = (w - board.width * scale) / 2.0 + panX;
+        offsetY = (h - board.height * scale) / 2.0 + panY;
     }
 
     @Override public String getToolTipText(MouseEvent e) {

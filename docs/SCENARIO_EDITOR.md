@@ -16,19 +16,24 @@ where, so the shipped file cannot be overwritten by reflex.
 
 ## The board
 
-Tools across the top; the board always fits the whole 113-hex map, with
+Tools across the top; the board fits the whole 113-hex map, with
 the game's terrain art and counters, hex coordinates, terrain words, VP
 values and exit / fortified-city / overstack markers. A tooltip names
-everything on a hex.
+everything on a hex. The mouse wheel zooms in on the hex under the
+cursor (up to 8x; zooming back out recentres), dragging with the
+middle button pans, and right-click is the universal cancel: it stops
+a hex pick or a pending move, and in any tool but Select it returns to
+Select without editing anything.
 
 - **Select** — click a hex. Its pieces are listed beside the board;
-  select one to edit every field it has, move it (Move..., then click
-  the destination), duplicate or remove it. Overstack, fortified-city
+  select one to edit every field it has, move it (Move to hex..., then
+  click the destination — only its hex changes; right-click or Esc
+  cancels), duplicate or remove it. Overstack, fortified-city
   and per-side exit hexes are ticked here.
-- **Terrain** — click or drag to paint, right-click to clear to Clear.
-  Entrenchment takes a facing: the centre direction of its three
+- **Terrain** — click or drag to paint; paint with Clear to clear a
+  hex. Entrenchment takes a facing: the centre direction of its three
   protected hexsides, drawn on the hex.
-- **VP hex** — click or drag to set a value, right-click to remove it.
+- **VP hex** — click or drag to set a value; the Erase tool removes it.
 - **Unit / Leader / Baggage** — fill in the palette, click to place.
   Units are EL/LI/GR/SK/CV/DR/HU/AR with side, MP, VP, nationality, an
   optional display name (free text, spaces and Unicode) and the
@@ -55,6 +60,14 @@ everything on a hex.
 - **Special rules** — impassable terrain, and the remaining directives:
   immobile, ignore entrenchment, ambush achieved, leader move limits,
   VP hex groups and terrain-effects overrides.
+- **AI plan** — the scenario's embedded AI plan (`plan` directives,
+  `docs/DATA_FORMAT.md` section 5) as labelled fields with plain-language
+  explanations: per side (or for both sides at once) the plain hints —
+  aggression, main-effort / key / avoid hexes, leaders to protect or
+  hunt — and the phase-by-phase historical plan (name, until-turn,
+  deadline, until-hex-cleared, loss budget, per-phase biases). Hex
+  lists are picked by clicking the board, never typed. Saving the
+  scenario saves the plan with it.
 
 Every directive the engine supports is editable, so opening a file and
 saving it again loses only comments and directive order. Output is
@@ -92,8 +105,9 @@ built.
   assigns the trait catalogue as it stands. A new trait is a line or two
   in `ssr.txt` (the effect codes are listed in `docs/DATA_FORMAT.md`),
   after which it appears in the Traits tab.
-- **AI hints, graphics, or comments.** Hint files stay hand-written
-  biases; artwork comes from the pipeline in `docs/GRAPHICS.md`;
-  comments in a scenario file are not part of the scenario and do not
-  survive a save.
+- **Legacy hint files, graphics, or comments.** The AI plan embedded
+  in the scenario is edited in the AI plan tab, but the separate
+  `data/ai-hints/*.hints` fallback files stay hand-written; artwork
+  comes from the pipeline in `docs/GRAPHICS.md`; comments in a
+  scenario file are not part of the scenario and do not survive a save.
 - **Undo.** Save early; validation will tell you what a stray drag did.

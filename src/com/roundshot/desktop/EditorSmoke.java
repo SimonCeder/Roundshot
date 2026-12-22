@@ -2,6 +2,7 @@ package com.roundshot.desktop;
 
 import com.roundshot.core.ChartData;
 import com.roundshot.core.GameState;
+import com.roundshot.ai.AiHints;
 import com.roundshot.core.Hex;
 import com.roundshot.core.HexGrid;
 import com.roundshot.core.Leader;
@@ -21,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -43,6 +45,63 @@ final class EditorSmoke {
     private static void check(boolean condition, String name) {
         checks++;
         if (!condition) throw new IllegalStateException("editor smoke FAILED: " + name);
+    }
+
+    /**
+     * The AI plan tab against the shipped Holowczyn plan: loaded into
+     * the form it must save back to the identical parsed plan, board
+     * picking must add a hex to the open field, and the saved scenario
+     * must carry the plan as embedded plan directives.
+     */
+    private static void planTabChecks(DataLoader.LoadedData data, Path dataDir,
+            ScenarioEditor.Host host, Path temp) throws IOException {
+        Path holowczyn = null;
+        try (var stream = Files.list(dataDir.resolve("scenarios"))) {
+            for (Path file : stream.toList()) {
+                if (file.getFileName().toString().contains("holowczyn")) holowczyn = file;
+            }
+        }
+        check(holowczyn != null, "Holowczyn scenario found for the plan tab");
+        EditorPanel panel = new EditorPanel(data, dataDir, ScenarioDraft.blank(), null, host);
+        panel.loadFile(holowczyn);
+        List<String> shipped = Files.readAllLines(dataDir.resolve("ai-hints/holowczyn.hints"))
+                .stream().map(String::strip)
+                .filter(line -> !line.isEmpty() && !line.startsWith("#")).toList();
+        panel.draft().planLines().addAll(shipped);
+        panel.planEditor().reload();
+        List<String> written = panel.planEditor().document().save();
+        Map<String, AiHints.ForSide> before = AiHints.parseEmbedded(
+                shipped, "smoke", new ArrayList<>());
+        Map<String, AiHints.ForSide> after = AiHints.parseEmbedded(
+                written, "smoke", new ArrayList<>());
+        check(before.equals(after), "plan tab round-trips the Holowczyn plan");
+        check(after.get("sweden").phases().size() == 3,
+                "all three Holowczyn phases survive the form");
+
+        panel.planEditor().scopeChoice().setSelectedItem("Sweden");
+        panel.planEditor().armPlainMainEffortPick();
+        check(panel.planEditor().isPicking(), "plan hex pick armed");
+        panel.hexTouched(h("F7"), false, false);
+        check(panel.planEditor().document().scope("Sweden").mainEffort.contains(h("F7")),
+                "board click adds the hex to the open field");
+        check(panel.draft().planLines().stream().anyMatch(
+                line -> line.contains("main-effort-hexes") && line.contains("F7")),
+                "the pick is committed to the draft's plan lines");
+        panel.planEditor().armPlainMainEffortPick();
+        panel.hexTouched(h("F8"), true, false);
+        check(!panel.planEditor().isPicking()
+                && !panel.planEditor().document().scope("Sweden").mainEffort.contains(h("F8")),
+                "right-click stops the pick and adds nothing");
+
+        Map<String, AiHints.ForSide> expected = AiHints.parseEmbedded(
+                panel.draft().planLines(), "smoke", new ArrayList<>());
+        Path saved = temp.resolve("holowczyn-plan.scenario");
+        panel.saveTo(saved);
+        check(AiHints.parseEmbedded(ScenarioDraft.load(saved).toScenarioDef().planLines(),
+                "smoke", new ArrayList<>()).equals(expected),
+                "the saved scenario's embedded plan parses identically");
+        check(Files.readString(saved).contains("plan side Sweden phase 1 name cross_the_vabich"),
+                "the plan is written as plan directives in the scenario file");
     }
 
     private static Hex h(String label) { return HexGrid.parse(label); }
@@ -82,6 +141,24 @@ final class EditorSmoke {
                 panel.boardPanel().getHeight() / 2) != null,
                 "the middle of the board is a hex, board "
                         + panel.boardPanel().getWidth() + "x" + panel.boardPanel().getHeight());
+        int centreX = panel.boardPanel().getWidth() / 2;
+        int centreY = panel.boardPanel().getHeight() / 2;
+        Hex underCursor = panel.boardPanel().hexAt(centreX, centreY);
+        panel.boardPanel().zoomAt(centreX, centreY, 2.0);
+        check(panel.boardPanel().zoom() == 2.0, "the wheel zooms the board");
+        check(underCursor.equals(panel.boardPanel().hexAt(centreX, centreY)),
+                "zoom stays anchored on the cursor hex");
+        double panBeforeX = panel.boardPanel().panX();
+        double panBeforeY = panel.boardPanel().panY();
+        panel.boardPanel().panBy(40, 25);
+        check(panel.boardPanel().panX() == panBeforeX + 40
+                && panel.boardPanel().panY() == panBeforeY + 25,
+                "middle-button drag pans the view");
+        check(panel.boardPanel().hexAt(centreX, centreY) != null,
+                "hex picking still lands on the board while zoomed and panned");
+        panel.boardPanel().resetView();
+        check(panel.boardPanel().zoom() == 1.0 && panel.boardPanel().panX() == 0,
+                "leaving zoom returns to the fitted view");
         if (previewDir != null) {
             Files.createDirectories(previewDir);
             render(panel, previewDir.resolve("01-kalisz-editor.png"));
@@ -93,11 +170,13 @@ final class EditorSmoke {
             render(panel, previewDir.resolve("05-victory.png"));
             panel.selectTab(4);
             render(panel, previewDir.resolve("06-special-rules.png"));
+            panel.selectTab(5);
+            render(panel, previewDir.resolve("07-ai-plan.png"));
             panel.selectTab(0);
         }
         check(nonBlank(render(panel, null)), "the editor renders a real board");
 
-        // Terrain painting, drag, right-click clear, VP hexes.
+        // Terrain painting, drag, right-click cancel, VP hexes.
         panel.setTool(EditorPanel.Tool.TERRAIN);
         panel.terrainChoice().setSelectedItem(TerrainType.ENTRENCHMENT);
         panel.facingChoice().setSelectedItem(1);
@@ -108,11 +187,22 @@ final class EditorSmoke {
         check(panel.draft().terrainAt(h("B1")) == TerrainType.ENTRENCHMENT,
                 "drag paints");
         panel.hexTouched(h("B1"), true, false);
-        check(panel.draft().terrainAt(h("B1")) == TerrainType.CLEAR, "right-click clears");
+        check(panel.tool() == EditorPanel.Tool.SELECT
+                && panel.draft().terrainAt(h("B1")) == TerrainType.ENTRENCHMENT,
+                "right-click returns to Select and edits nothing");
+        panel.setTool(EditorPanel.Tool.TERRAIN);
+        panel.terrainChoice().setSelectedItem(TerrainType.CLEAR);
+        panel.hexTouched(h("B1"), false, false);
+        check(panel.draft().terrainAt(h("B1")) == TerrainType.CLEAR,
+                "painting with Clear clears the hex");
         panel.setTool(EditorPanel.Tool.VP);
         panel.vpChoice().setValue(1.5);
         panel.hexTouched(h("C1"), false, false);
         check(panel.draft().vpHexes().get(h("C1")) == 1.5, "VP hex set");
+        panel.hexTouched(h("C1"), true, false);
+        check(panel.tool() == EditorPanel.Tool.SELECT
+                && panel.draft().vpHexes().get(h("C1")) == 1.5,
+                "right-click in the VP tool returns to Select, VP kept");
 
         // A named unit from the palette, edited in place, then moved.
         panel.setTool(EditorPanel.Tool.UNIT);
@@ -131,6 +221,16 @@ final class EditorSmoke {
         panel.hexTouched(h("C3"), false, false);
         check(panel.draft().unitsAt(h("C2")).isEmpty()
                 && panel.draft().unitsAt(h("C3")).size() == 1, "piece moved");
+        panel.beginMovePiece();
+        panel.hexTouched(h("C4"), true, false);
+        check(panel.draft().unitsAt(h("C3")).size() == 1
+                && panel.draft().unitsAt(h("C4")).isEmpty(),
+                "right-click cancels a pending move");
+        panel.beginMovePiece();
+        panel.cancelPending();
+        panel.hexTouched(h("C4"), false, false);
+        check(panel.draft().unitsAt(h("C3")).size() == 1,
+                "Esc cancels a pending move too");
 
         // Leaders stay uniquely named; baggage places; erase knows its target.
         panel.setTool(EditorPanel.Tool.LEADER);
@@ -220,6 +320,8 @@ final class EditorSmoke {
                     null, host);
             render(blank, previewDir.resolve("04-new-battle-validation.png"));
         }
+        planTabChecks(data, dataDir, host, temp);
+
         return "EditorSmoke: " + checks + " checks, ok"
                 + (previewDir == null ? "" : ", previews in " + previewDir);
     }

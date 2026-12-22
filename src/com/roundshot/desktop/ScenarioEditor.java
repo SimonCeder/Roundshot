@@ -156,7 +156,7 @@ final class ScenarioEditor {
  * The editor itself, a panel so the headless smoke test can build,
  * drive and render exactly what the window shows.
  */
-final class EditorPanel extends JPanel {
+final class EditorPanel extends JPanel implements PlanEditor.Host {
 
     enum Tool { SELECT, TERRAIN, VP, UNIT, LEADER, BAGGAGE, ERASE }
 
@@ -191,6 +191,7 @@ final class EditorPanel extends JPanel {
     private final Map<String, String> fieldErrors = new LinkedHashMap<>();
 
     private final EditorBoardPanel board;
+    private final PlanEditor planEditor;
     private final JTabbedPane tabs = new JTabbedPane();
     private final Map<Tool, JToggleButton> toolButtons = new LinkedHashMap<>();
     private final CardLayout toolCards = new CardLayout();
@@ -323,6 +324,7 @@ final class EditorPanel extends JPanel {
         this.savedSnapshot = draft.toScenarioDef();
         this.board = new EditorBoardPanel(() -> this.draft, () -> selectedHex,
                 this::hexTouched);
+        this.planEditor = new PlanEditor(this);
         registerCombos();
         setLayout(new BorderLayout());
         add(toolbar(), BorderLayout.NORTH);
@@ -332,6 +334,7 @@ final class EditorPanel extends JPanel {
         tabs.addTab("Traits", scroll(traitsTab()));
         tabs.addTab("Victory", scroll(victoryTab()));
         tabs.addTab("Special rules", scroll(specialTab()));
+        tabs.addTab("AI plan", scroll(planEditor));
         tabs.setPreferredSize(new Dimension(440, 600));
 
         JPanel boardColumn = new JPanel(new BorderLayout());
@@ -343,10 +346,32 @@ final class EditorPanel extends JPanel {
         add(split, BorderLayout.CENTER);
         status.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 8));
         add(status, BorderLayout.SOUTH);
+        getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+                .put(javax.swing.KeyStroke.getKeyStroke("ESCAPE"), "cancelPending");
+        getActionMap().put("cancelPending", new javax.swing.AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) {
+                cancelPending();
+            }
+        });
         refreshAll();
         setTool(Tool.SELECT);
-        setStatus("Pick a tool, then click the board. Right-click clears with the "
-                + "terrain and VP tools.");
+        setStatus("Pick a tool, then click the board. The wheel zooms, the "
+                + "middle button pans, right-click returns to Select.");
+    }
+
+    /** Esc: drop whatever is armed (a piece move, a plan hex pick). */
+    void cancelPending() {
+        if (planEditor != null && planEditor.isPicking()) {
+            planEditor.cancelPick();
+        } else if (movePending != null) {
+            movePending = null;
+            setStatus("Move cancelled.");
+        }
+    }
+
+    @Override public void planChanged() {
+        board.repaint();
+        refreshValidation();
     }
 
     private void registerCombos() {
@@ -520,17 +545,18 @@ final class EditorPanel extends JPanel {
 
         toolCardPanel.add(EditorForms.section("Select", note(
                 "Click a hex to inspect it. Its pieces are listed below; "
-                + "select one to edit, move, duplicate or remove it.")), Tool.SELECT.name());
+                + "select one to edit, move, duplicate or remove it. "
+                + "Right-click in any other tool comes back here.")), Tool.SELECT.name());
         toolCardPanel.add(EditorForms.section("Paint terrain", column(
                 new EditorForms.Form().add("Terrain", terrainChoice)
                         .add("Entrenchment facing", facingChoice).panel,
-                note("Click or drag to paint. Right-click clears a hex to Clear. "
+                note("Click or drag to paint; paint with Clear to clear a hex. "
                         + "The facing is the centre direction of the three "
                         + "protected hexsides."))), Tool.TERRAIN.name());
         toolCardPanel.add(EditorForms.section("VP hex", column(
                 new EditorForms.Form().add("VP", vpChoice).panel,
-                note("Click or drag to set the hex's VP value; right-click "
-                        + "removes it."))), Tool.VP.name());
+                note("Click or drag to set the hex's VP value; the Erase "
+                        + "tool removes it."))), Tool.VP.name());
         toolCardPanel.add(EditorForms.section("Place unit", column(unitPalette.panel,
                 note("Click a hex to place this unit. A name is optional and "
                         + "display only."))), Tool.UNIT.name());
@@ -601,7 +627,7 @@ final class EditorPanel extends JPanel {
                 EditorForms.section("Pieces on the hex", column(
                         new JScrollPane(pieceList), pieceCardPanel,
                         buttons(button("Apply", this::applyPiece),
-                                button("Move...", this::beginMovePiece),
+                                moveButton(),
                                 button("Duplicate", this::duplicatePiece),
                                 button("Remove", this::removePiece)))));
     }
@@ -620,6 +646,7 @@ final class EditorPanel extends JPanel {
     void setTool(Tool newTool) {
         tool = newTool;
         movePending = null;
+        if (planEditor != null) planEditor.cancelPick();
         toolButtons.forEach((t, b) -> b.setSelected(t == newTool));
         showCard(toolCards, toolCardPanel, newTool.name());
         tabs.setSelectedIndex(0);
@@ -627,7 +654,7 @@ final class EditorPanel extends JPanel {
 
     Tool tool() { return tool; }
     Hex selectedHex() { return selectedHex; }
-    ScenarioDraft draft() { return draft; }
+    @Override public ScenarioDraft draft() { return draft; }
     EditorBoardPanel boardPanel() { return board; }
     void selectTab(int index) { tabs.setSelectedIndex(index); }
     DataLoader.ValidationReport validation() { return lastValidation; }
@@ -638,8 +665,42 @@ final class EditorPanel extends JPanel {
         board.repaint();
     }
 
-    /** One click or drag step on the board, as the current tool reads it. */
+    /**
+     * One click or drag step on the board, as the current tool reads it.
+     *
+     * <p>Right-click is the editor's cancel: with a plan hex pick armed
+     * it stops the pick, with a piece move armed it cancels the move, and
+     * in any tool but Select it returns to Select without editing. The
+     * old right-click shortcuts (clear terrain, remove VP) went away
+     * with it — the same edits live on as painting with the Clear
+     * terrain and as the Erase tool's Terrain / VP hex choices. In
+     * Select itself the right button just inspects, like the left.
+     */
     void hexTouched(Hex hex, boolean rightButton, boolean drag) {
+        if (planEditor.isPicking()) {
+            if (drag) return;
+            if (rightButton) {
+                planEditor.cancelPick();
+            } else {
+                planEditor.pickHex(hex);
+                selectedHex = hex;
+                board.repaint();
+            }
+            return;
+        }
+        if (rightButton) {
+            if (drag) return;
+            if (movePending != null) {
+                movePending = null;
+                setStatus("Move cancelled.");
+                return;
+            }
+            if (tool != Tool.SELECT) {
+                setTool(Tool.SELECT);
+                setStatus("Back to Select.");
+                return;
+            }
+        }
         if (movePending != null) {
             if (!drag) {
                 PieceRef ref = movePending;
@@ -655,15 +716,13 @@ final class EditorPanel extends JPanel {
         switch (tool) {
             case SELECT -> { if (!drag) refreshHex(); }
             case TERRAIN -> {
-                if (rightButton) draft.setTerrain(hex, TerrainType.CLEAR, null);
-                else draft.setTerrain(hex, (TerrainType) terrainChoice.getSelectedItem(),
+                draft.setTerrain(hex, (TerrainType) terrainChoice.getSelectedItem(),
                         (Integer) facingChoice.getSelectedItem());
                 afterBoardEdit(false);
                 return;
             }
             case VP -> {
-                if (rightButton) draft.vpHexes().remove(hex);
-                else draft.vpHexes().put(hex, EditorForms.doubleValue(vpChoice));
+                draft.vpHexes().put(hex, EditorForms.doubleValue(vpChoice));
                 afterBoardEdit(false);
                 return;
             }
@@ -749,14 +808,26 @@ final class EditorPanel extends JPanel {
         }
     }
 
+    private JButton moveButton() {
+        JButton button = button("Move to hex...", this::beginMovePiece);
+        button.setToolTipText("Move the selected unit, leader or baggage "
+                + "train: click its destination hex. Only its hex changes — "
+                + "every other field stays as it is. Right-click or Esc "
+                + "cancels. Stacking is the validation report's business, "
+                + "as with placing a piece.");
+        return button;
+    }
+
     void beginMovePiece() {
         PieceRef ref = pieceList.getSelectedValue();
         if (ref == null) {
             setStatus("Select a piece first.");
             return;
         }
+        planEditor.cancelPick();
         movePending = ref;
-        setStatus("Click the destination hex for " + pieceLabel(ref) + ".");
+        setStatus("Click the destination hex for " + pieceLabel(ref)
+                + " (right-click or Esc to cancel).");
     }
 
     void applyPiece() {
@@ -1112,6 +1183,17 @@ final class EditorPanel extends JPanel {
                 instanceof ScenarioDef.TimeoutOutcome.SideWinsIfLeaderAlive w) {
             draft.setTimeout(new ScenarioDef.TimeoutOutcome.SideWinsIfLeaderAlive(
                     map.apply(w.side()), w.leaderName()));
+        }
+        // Plan lines name sides as text: carry the token too, or the
+        // renamed side's plan would silently stop applying.
+        List<String> plan = draft.planLines();
+        for (int i = 0; i < plan.size(); i++) {
+            String[] tokens = plan.get(i).split("\\s+");
+            if (tokens.length >= 2 && tokens[0].equals("side")
+                    && AiHints.normalize(tokens[1]).equals(AiHints.normalize(old.name()))) {
+                tokens[1] = now.name();
+                plan.set(i, String.join(" ", tokens));
+            }
         }
     }
 
@@ -1778,6 +1860,7 @@ final class EditorPanel extends JPanel {
         } finally {
             refreshing = false;
         }
+        if (planEditor != null) planEditor.reload();
         refreshHex();
         board.repaint();
         refreshValidation();
@@ -1864,7 +1947,7 @@ final class EditorPanel extends JPanel {
         updateTitle();
     }
 
-    void setStatus(String text) { status.setText(text); }
+    @Override public void setStatus(String text) { status.setText(text); }
     void setTitleListener(Consumer<String> listener) { titleListener = listener; }
 
     void updateTitle() {
@@ -2132,6 +2215,7 @@ final class EditorPanel extends JPanel {
     JComboBox<Side> directiveSideCombo() { return directiveSideCombo; }
     JComboBox<UnitType> directiveTypeCombo() { return directiveTypeCombo; }
     JSpinner directiveNumber() { return directiveNumber; }
+    PlanEditor planEditor() { return planEditor; }
     JCheckBox overstackBox() { return overstackBox; }
     JCheckBox[] exitBoxes() { return exitBoxes; }
 }

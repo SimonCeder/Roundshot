@@ -30,8 +30,10 @@ import java.util.TreeMap;
  * scopes, immobile, ignore-entrenchment, ambush-achieved, leaders (incl.
  * foreignLeaderExempt), leader-move-limit, baggage, units (incl.
  * {@code specific} and the quoted {@code name="..."} display name),
- * exit-hex, victory/victory-all in all six condition forms, and timeout in
- * all four forms.
+ * exit-hex, victory/victory-all in all six condition forms, timeout in
+ * all four forms, and the embedded AI plan section ({@code plan} lines,
+ * written back verbatim in order; absent when the scenario has none, so
+ * a plan-less scenario never grows a spurious section).
  *
  * <p>Output is deterministic (hex-keyed maps and sets sorted by board
  * position, lists in scenario order, OR victory lines before the
@@ -155,7 +157,36 @@ public final class ScenarioWriter {
             pieces();
             scenarioRules();
             victory();
+            plan();
             return out.toString();
+        }
+
+        /**
+         * The embedded AI plan section: each stored line is one line of
+         * the hints syntax behind a {@code plan} directive. Lines are
+         * data, not prose: a '#' would start a comment on re-read and an
+         * empty line is not a line at all, so both are problems.
+         */
+        private void plan() {
+            if (s.planLines().isEmpty()) return;
+            blank();
+            for (String planLine : s.planLines()) {
+                if (planLine == null || planLine.isBlank()) {
+                    problem("a plan line is blank");
+                    continue;
+                }
+                if (planLine.indexOf('#') >= 0) {
+                    problem("plan line '" + planLine + "' contains '#' "
+                            + "(it would start a comment)");
+                    continue;
+                }
+                if (!planLine.equals(planLine.strip())) {
+                    problem("plan line '" + planLine + "' has leading or "
+                            + "trailing whitespace");
+                    continue;
+                }
+                line("plan " + planLine);
+            }
         }
 
         private void header() {

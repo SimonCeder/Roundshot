@@ -240,10 +240,10 @@ final class GameController {
                 aiPlayers[i] = controls[i].difficulty() != com.roundshot.ai.AiDifficulty.NORMAL
                         ? new SearchAi(scenario.sides().get(i),
                                 controls[i].difficulty(), newSeed,
-                                AiWeights.defaults(), hints(), historicalPlan)
+                                AiWeights.defaults(), hintsFor(this.scenario), historicalPlan)
                         : new RoundshotAi(scenario.sides().get(i),
                                 controls[i].difficulty(), newSeed,
-                                AiWeights.defaults(), hints(), historicalPlan);
+                                AiWeights.defaults(), hintsFor(this.scenario), historicalPlan);
             }
         }
         aiStepRequested = false;
@@ -315,6 +315,15 @@ final class GameController {
         return hintsCache;
     }
 
+    /**
+     * The hints a game of this scenario plays with: the scenario's
+     * embedded plan section when it carries one, the .hints file
+     * otherwise (the fallback {@link AiHints#withEmbeddedPlan} applies).
+     */
+    private AiHints hintsFor(ScenarioDef def) {
+        return hints().withEmbeddedPlan(def.name(), def.planLines());
+    }
+
     /** Scenario copy with base CAP adjusted by the per-side handicaps. */
     private static ScenarioDef withCapHandicap(ScenarioDef base, int[] handicaps) {
         if (handicaps[0] == 0 && handicaps[1] == 0) return base;
@@ -333,7 +342,8 @@ final class GameController {
                 base.terrainEffectOverrides(), base.capSchedule(),
                 base.leaderMoveLimits(), base.fortifiedCityHexes(),
                 base.ignoreEntrenchment(), base.vpHexGroups(), base.exitHexes(),
-                base.ambushAchieved(), base.date(), base.subtitle(), base.background());
+                base.ambushAchieved(), base.date(), base.subtitle(), base.background(),
+                base.planLines());
     }
 
     SideControl controlFor(Side side) { return controls[sideIndex(side)]; }
