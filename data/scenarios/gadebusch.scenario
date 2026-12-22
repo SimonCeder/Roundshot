@@ -1,5 +1,5 @@
 scenario Gadebusch
-turns 12
+turns 14
 first Sweden
 provisional false
 date 1712-12-20
@@ -77,7 +77,7 @@ unit Denmark DR mp 2 vp 1 nationality SAXONY at A6
 unit Denmark DR mp 2 vp 1 nationality SAXONY at A8
 
 victory Denmark vp-at-least 6
-victory Sweden vp-at-least 6
+victory Sweden vp-at-least 5
 timeout Denmark
 
 plan side Sweden aggression 1.35
