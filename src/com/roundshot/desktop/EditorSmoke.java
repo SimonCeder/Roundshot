@@ -64,10 +64,11 @@ final class EditorSmoke {
         check(holowczyn != null, "Holowczyn scenario found for the plan tab");
         EditorPanel panel = new EditorPanel(data, dataDir, ScenarioDraft.blank(), null, host);
         panel.loadFile(holowczyn);
-        List<String> shipped = Files.readAllLines(dataDir.resolve("ai-hints/holowczyn.hints"))
-                .stream().map(String::strip)
-                .filter(line -> !line.isEmpty() && !line.startsWith("#")).toList();
-        panel.draft().planLines().addAll(shipped);
+        // Since PR #16 the Holowczyn plan is embedded in the scenario file
+        // (there is no data/ai-hints/holowczyn.hints anymore); loadFile has
+        // already put the embedded plan into the draft's plan lines.
+        List<String> shipped = List.copyOf(panel.draft().planLines());
+        check(!shipped.isEmpty(), "Holowczyn plan embedded in the scenario file");
         panel.planEditor().reload();
         List<String> written = panel.planEditor().document().save();
         Map<String, AiHints.ForSide> before = AiHints.parseEmbedded(
