@@ -154,6 +154,8 @@ final class HexInfoPanel extends JPanel {
                 buildGameOver(state);
             } else if (controller.armed() != null) {
                 buildArmed(state, badge);
+            } else if (controller.hoverAction() != null) {
+                buildHover(state, badge);
             } else if (controller.selectedUnit() != null) {
                 buildUnit(state, controller.selectedUnit(), badge);
             } else if (controller.selectedLeader() != null) {
@@ -195,6 +197,16 @@ final class HexInfoPanel extends JPanel {
         boolean withPortrait = showSelectedPortrait();
         addInfoText(controller.armedPreviewText(), withPortrait, 12);
         Hex target = armed.boardHex();
+        if (target != null) addTerrainChips(state, target);
+    }
+
+    /** Hover preview: the same preview as arming the hovered action would show. */
+    private void buildHover(GameState state, String badge) {
+        GameController.Action hover = controller.hoverAction();
+        setTitle("Preview — " + hover.label() + badge);
+        boolean withPortrait = showSelectedPortrait();
+        addInfoText(controller.hoverPreviewText(), withPortrait, 12);
+        Hex target = hover.boardHex();
         if (target != null) addTerrainChips(state, target);
     }
 

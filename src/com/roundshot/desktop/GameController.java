@@ -71,7 +71,9 @@ final class GameController {
      * only categories (never per-destination buttons); choosing one
      * highlights its legal destination/target hexes on the board, and the
      * player clicks a hex to arm the action. Skirmish is split by order
-     * because the two map clicks happen in that order.
+     * because the two map clicks happen in that order. Leader moves share
+     * the MOVE category (a leader move is a kind of move); the selected
+     * piece decides what Move offers.
      */
     enum Category {
         MOVE("Move", 'M'), FIRE("Fire", 'F'),
@@ -80,7 +82,7 @@ final class GameController {
         CLOSE_COMBAT("Close Combat", 'C'), CHARGE("Charge", 'H'),
         ESCAPE("Escape", 'E'),
         RALLY("Rally", 'R'), CAP_REDUCTION("CAP reduction", 'P'),
-        LEADER_MOVE("Move leader", 'L'), BAGGAGE_MOVE("Move baggage train", 'B');
+        BAGGAGE_MOVE("Move baggage train", 'B');
 
         private final String displayName;
         private final char shortcut;
@@ -120,7 +122,7 @@ final class GameController {
                 case ESCAPE -> Category.ESCAPE;
                 case RALLY -> Category.RALLY;
                 case CAP_REDUCTION -> Category.CAP_REDUCTION;
-                case LEADER_MOVE -> Category.LEADER_MOVE;
+                case LEADER_MOVE -> Category.MOVE;
                 case BAGGAGE_MOVE -> Category.BAGGAGE_MOVE;
             };
         }
@@ -165,6 +167,8 @@ final class GameController {
     private Category selectedCategory;
     private Hex skirmishStepHex;
     private Hex armedClickHex;
+    /** Board hover hex (reported by BoardPanel); drives the hover preview. */
+    private Hex hoverHex;
 
     private SideControl[] controls = {SideControl.HUMAN, SideControl.HUMAN};
     private int[] capHandicaps = {0, 0};
@@ -257,6 +261,7 @@ final class GameController {
         this.selectedUnitId = null;
         this.selectedLeaderId = null;
         this.selectedBaggageId = null;
+        this.hoverHex = null;
         clearActionSelection();
         logLines.add("New game: " + newScenario.name()
                 + (newScenario.provisional() ? " (PROVISIONAL setup data)" : "")
@@ -807,6 +812,113 @@ final class GameController {
     }
 
     /**
+     * The canonical action among same-kind candidates for one destination
+     * hex: shortest path, then fewest path steps adjacent to a living
+     * enemy unit, then label. Every map interaction that picks an action
+     * for a hex — highlight, hover preview, arming in the explicit flow
+     * and the click flow — uses this one action per destination, so the
+     * route previewed is the route executed. (The side-panel action list
+     * still shows every path variant; Cycle path still cycles them.)
+     */
+    private Action canonicalAction(List<Action> candidates) {
+        Action best = null;
+        for (Action a : candidates) {
+            if (best == null || compareCanonical(a, best) < 0) best = a;
+        }
+        return best;
+    }
+
+    private int compareCanonical(Action a, Action b) {
+        int c = Integer.compare(a.path().size(), b.path().size());
+        if (c != 0) return c;
+        c = Integer.compare(enemyAdjacentSteps(a), enemyAdjacentSteps(b));
+        if (c != 0) return c;
+        return a.label().compareTo(b.label());
+    }
+
+    /** Path steps that border a living enemy unit (of the side not acting). */
+    private int enemyAdjacentSteps(Action action) {
+        if (action.path().isEmpty()) return 0;
+        GameState state = state();
+        int count = 0;
+        for (Hex step : action.path()) {
+            for (Unit u : state.units()) {
+                if (u.alive() && !u.side().equals(state.activeSide())
+                        && HexGrid.adjacent(step, u.hex())) {
+                    count++;
+                    break;
+                }
+            }
+        }
+        return count;
+    }
+
+    /**
+     * The click-flow action for a hex, or null: with a piece selected and
+     * no action category chosen, a unit offers its MOVE destinations and
+     * FIRE targets, and a leader its leader-move destinations, for direct
+     * execution by a single board click. Every other action kind stays in
+     * the explicit category flow.
+     */
+    Action clickFlowAction(Hex hex) {
+        if (hex == null || selectedCategory != null || armed != null) return null;
+        boolean leader = selectedLeader() != null;
+        if (!leader && selectedUnit() == null) return null;
+        List<Action> matches = new ArrayList<>();
+        for (Action a : actionsForSelection()) {
+            if (!hex.equals(a.boardHex())) continue;
+            if (leader ? a.kind() == ActionKind.LEADER_MOVE
+                    : a.kind() == ActionKind.MOVE || a.kind() == ActionKind.FIRE) {
+                matches.add(a);
+            }
+        }
+        return canonicalAction(matches);
+    }
+
+    /**
+     * The action a board hover over {@code hex} previews, or null: with a
+     * category chosen, the canonical action of that category for the hex;
+     * with none chosen, the click-flow action. Skirmish categories keep
+     * their two-step hover (handled by the board from the step hexes).
+     */
+    Action hoverAction(Hex hex) {
+        if (hex == null) return null;
+        if (selectedCategory != null) {
+            if (isSkirmishCategory(selectedCategory)) return null;
+            List<Action> matches = new ArrayList<>();
+            for (Action a : actionsInCategory(selectedCategory)) {
+                if (hex.equals(a.boardHex())) matches.add(a);
+            }
+            return canonicalAction(matches);
+        }
+        return clickFlowAction(hex);
+    }
+
+    /** The action the current board hover previews, or null. */
+    Action hoverAction() {
+        return hoverHex == null ? null : hoverAction(hoverHex);
+    }
+
+    /** Preview text for the hovered action (the armed preview text of that action). */
+    String hoverPreviewText() {
+        Action a = hoverAction();
+        return a == null ? "" : previewTextFor(a);
+    }
+
+    /**
+     * Records the board hover hex (BoardPanel reports it). Not a state
+     * change — the version-keyed caches stay valid; the listener runs
+     * only when the previewed action actually changes, so the side panel
+     * can show the hover preview.
+     */
+    void setHoverHex(Hex hex) {
+        if (java.util.Objects.equals(hex, hoverHex)) return;
+        Action before = hoverAction();
+        hoverHex = hex;
+        if (!java.util.Objects.equals(before, hoverAction())) listener.run();
+    }
+
+    /**
      * Category buttons for the selected piece: one per category with at
      * least one legal action, in Category order. The label carries the CAP
      * cost when every action in the category costs the same.
@@ -827,7 +939,7 @@ final class GameController {
         return out;
     }
 
-    private boolean isSkirmishCategory(Category category) {
+    boolean isSkirmishCategory(Category category) {
         return category == Category.SKIRMISH_MOVE_FIRE
                 || category == Category.SKIRMISH_FIRE_MOVE;
     }
@@ -847,15 +959,29 @@ final class GameController {
     }
 
     /**
-     * Hexes to highlight for the chosen category, mapped to the action kind
-     * (for colour). Empty until a category is chosen. For skirmish these are
-     * the first-step hexes, then the second-step hexes once the first step
-     * is picked; they stay visible while an action is armed so another hex
-     * can be clicked to re-arm.
+     * Hexes to highlight, mapped to the action kind (for colour). With a
+     * category chosen, that category's hexes (for skirmish the first-step
+     * hexes, then the second-step hexes once the first step is picked;
+     * they stay visible while an action is armed so another hex can be
+     * clicked to re-arm). With no category chosen, the click-flow hexes
+     * of the selected piece: a unit's MOVE destinations and FIRE targets,
+     * or a leader's leader-move destinations.
      */
     Map<Hex, ActionKind> highlightKinds() {
         Map<Hex, ActionKind> out = new LinkedHashMap<>();
-        if (selectedCategory == null) return out;
+        if (selectedCategory == null) {
+            boolean leader = selectedLeader() != null;
+            if (!leader && selectedUnit() == null) return out;
+            for (Action a : actionsForSelection()) {
+                boolean clickFlow = leader
+                        ? a.kind() == ActionKind.LEADER_MOVE
+                        : a.kind() == ActionKind.MOVE || a.kind() == ActionKind.FIRE;
+                if (clickFlow && a.boardHex() != null) {
+                    out.putIfAbsent(a.boardHex(), a.kind());
+                }
+            }
+            return out;
+        }
         for (Action a : actionsInCategory(selectedCategory)) {
             Hex hex;
             if (isSkirmishCategory(selectedCategory)) {
@@ -1175,7 +1301,8 @@ final class GameController {
     /**
      * Backs out one step: armed action first (category and skirmish first
      * step stay, so another destination can be clicked), then the skirmish
-     * first step, then the category itself. Esc / right-click / Cancel.
+     * first step, then the category itself. Esc / Cancel. (A board
+     * right-click instead clears the whole selection at once.)
      */
     void cancelArmed() {
         if (armed != null) {
@@ -1270,6 +1397,18 @@ final class GameController {
             SubmitResult r = confirmArmed();
             return r.ok() ? "Executed: " + label : "Rejected: " + r.error();
         }
+        if (selectedCategory == null) {
+            // Click flow: a highlighted move/fire hex of the selected
+            // piece executes at once (no arm/confirm step). Any other
+            // hex falls through to piece selection below — including a
+            // friendly-occupied hex that is not a destination.
+            Action flow = clickFlowAction(hex);
+            if (flow != null) {
+                String label = flow.label();
+                SubmitResult r = submit(flow.command());
+                return r.ok() ? "Executed: " + label : "Rejected: " + r.error();
+            }
+        }
         if (selectedCategory != null) {
             String handled = clickCategoryHex(hex);
             if (handled != null) return handled;
@@ -1322,11 +1461,14 @@ final class GameController {
                     + " - now click a highlighted "
                     + (moveFirst ? "fire target." : "move destination.");
         }
+        List<Action> matches = new ArrayList<>();
         for (Action a : actions) {
-            if (hex.equals(a.boardHex())) {
-                armFromMap(a, hex);
-                return "Armed: " + a.label() + " (click again or Confirm to execute).";
-            }
+            if (hex.equals(a.boardHex())) matches.add(a);
+        }
+        Action canonical = canonicalAction(matches);
+        if (canonical != null) {
+            armFromMap(canonical, hex);
+            return "Armed: " + canonical.label() + " (click again or Confirm to execute).";
         }
         return null;
     }
@@ -1442,7 +1584,8 @@ final class GameController {
                         .append(" to this hex - use Cycle path to choose another route.");
             }
             sb.append("\nClick the same hex again, or press Confirm. Click another highlighted"
-                    + " hex to change destination; Cancel/Esc/right-click backs out one step.");
+                    + " hex to change destination; Cancel/Esc backs out one step,"
+                    + " right-click clears the selection.");
             return sb.toString();
         }
         if (selectedCategory != null) {
@@ -1472,8 +1615,9 @@ final class GameController {
             return (u != null ? EventText.unitName(state, u.id())
                     : l != null ? EventText.leaderName(state, l.id())
                     : EventText.baggageName(state, b.id()))
-                    + " selected. Choose an action category in the side panel,"
-                    + " then click a highlighted hex on the map.";
+                    + " selected. Click a highlighted hex to move or fire at once"
+                    + " (hover previews it), or choose an action category in the"
+                    + " side panel for the other orders.";
         }
         return state.activeSide() + " to act with " + state.capAvailable()
                 + " CAP. Click one of its units, leaders or baggage trains (un-acted pieces are bright;"
@@ -1523,9 +1667,13 @@ final class GameController {
 
     /** Preview text for the armed action (combat chart values, move path, etc.). */
     String armedPreviewText() {
-        if (armed == null) return "";
+        return armed == null ? "" : previewTextFor(armed);
+    }
+
+    /** Preview text for one action (combat chart values, move path, etc.). */
+    private String previewTextFor(Action action) {
         GameState state = state();
-        Command c = armed.command();
+        Command c = action.command();
         if (c instanceof Command.Fire f) {
             Unit attacker = state.unitById(f.unitId());
             int range = HexGrid.distance(attacker.hex(), f.targetHex());
@@ -1565,7 +1713,7 @@ final class GameController {
             return EventText.unitName(state, m.unitId()) + " moves "
                     + HexGrid.label(unit.hex()) + " -> " + EventText.pathLabel(m.path())
                     + costSuffix("MOVE", unit) + "."
-                    + "\nDestination: " + EventText.hexSummary(state, armed.boardHex()).replace('\n', ' ');
+                    + "\nDestination: " + EventText.hexSummary(state, action.boardHex()).replace('\n', ' ');
         }
         if (c instanceof Command.EscapeUnit esc) {
             Unit unit = state.unitById(esc.unitId());
@@ -1578,7 +1726,7 @@ final class GameController {
             Leader leader = state.leaderById(m.leaderId());
             return EventText.leaderName(state, m.leaderId()) + " moves "
                     + HexGrid.label(leader.hex()) + " -> " + EventText.pathLabel(m.path()) + "."
-                    + "\nDestination: " + EventText.hexSummary(state, armed.boardHex()).replace('\n', ' ');
+                    + "\nDestination: " + EventText.hexSummary(state, action.boardHex()).replace('\n', ' ');
         }
         if (c instanceof Command.MoveBaggage m) {
             BaggageTrain baggage = state.baggageById(m.baggageId());
@@ -1586,7 +1734,7 @@ final class GameController {
             return EventText.baggageName(state, m.baggageId()) + " moves "
                     + HexGrid.label(baggage.hex()) + " -> " + EventText.pathLabel(m.path())
                     + (cost == null ? "" : " (" + cost + " CAP)") + "."
-                    + "\nDestination: " + EventText.hexSummary(state, armed.boardHex()).replace('\n', ' ');
+                    + "\nDestination: " + EventText.hexSummary(state, action.boardHex()).replace('\n', ' ');
         }
         if (c instanceof Command.Rally r) {
             return EventText.leaderName(state, r.leaderId()) + " rallies "
@@ -1743,6 +1891,7 @@ final class GameController {
         this.selectedUnitId = null;
         this.selectedLeaderId = null;
         this.selectedBaggageId = null;
+        this.hoverHex = null;
         clearActionSelection();
         animationPlayer.cancel();
         animationCarry = java.util.Map.of();
