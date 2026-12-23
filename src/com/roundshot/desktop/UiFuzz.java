@@ -297,8 +297,15 @@ final class UiFuzz {
             if (controller.categories().isEmpty()) {
                 throw new Failure("actions exist but no categories for selected piece");
             }
-            if (!controller.highlightKinds().isEmpty()) {
-                throw new Failure("hexes highlighted before a category was chosen");
+            // Before a category is chosen, exactly the click-flow hexes
+            // (move/fire of the selected piece) may be highlighted.
+            for (Map.Entry<Hex, GameController.ActionKind> e
+                    : controller.highlightKinds().entrySet()) {
+                if (controller.clickFlowAction(e.getKey()) == null
+                        || controller.clickFlowAction(e.getKey()).kind() != e.getValue()) {
+                    throw new Failure("non-click-flow hex highlighted before a category"
+                            + " was chosen: " + e.getKey() + " -> " + e.getValue());
+                }
             }
             GameController.Action action = actions.get(agent.nextInt(actions.size()));
             GameController.Category category = action.category();

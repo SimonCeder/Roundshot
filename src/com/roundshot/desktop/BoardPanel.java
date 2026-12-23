@@ -273,11 +273,10 @@ final class BoardPanel extends JPanel {
                 }
                 Hex hex = hexAtViewPoint(e.getX(), e.getY());
                 if (e.getButton() == MouseEvent.BUTTON3) {
-                    if (controller.armed() != null || controller.selectedCategory() != null) {
-                        controller.cancelArmed();
-                    } else {
-                        controller.clearSelection();
-                    }
+                    // One right-click deselects everything at once: armed
+                    // action, chosen category (even mid-skirmish) and the
+                    // piece selection.
+                    controller.clearSelection();
                     return;
                 }
                 if (hex != null) controller.clickHex(hex);
@@ -285,6 +284,7 @@ final class BoardPanel extends JPanel {
 
             @Override public void mouseExited(MouseEvent e) {
                 hoverHex = null;
+                if (previewState == null) controller.setHoverHex(null);
                 repaint();
             }
         });
@@ -302,6 +302,7 @@ final class BoardPanel extends JPanel {
                 if (!dragMoved) {
                     dragMoved = true;
                     hoverHex = null;
+                    controller.setHoverHex(null);
                     setToolTipText(null);
                     setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
                 }
@@ -449,6 +450,7 @@ final class BoardPanel extends JPanel {
         Hex hex = hexAtViewPoint(x, y);
         if (hex == null ? hoverHex != null : !hex.equals(hoverHex)) {
             hoverHex = hex;
+            controller.setHoverHex(hex);
             setToolTipText(hex == null ? null
                     : "<html>" + escapeHtml(EventText.hexSummary(controller.state(), hex))
                             .replace("\n", "<br>") + "</html>");
@@ -1108,8 +1110,9 @@ final class BoardPanel extends JPanel {
     }
 
     private void drawHighlights(Graphics2D g2, GameState state) {
-        // Destination/target hexes of the chosen action category (nothing is
-        // highlighted until a category is picked in the side panel).
+        // Destination/target hexes of the chosen action category — or,
+        // with no category chosen, the selected piece's click-flow hexes
+        // (move destinations and fire targets).
         for (Map.Entry<Hex, GameController.ActionKind> e : controller.highlightKinds().entrySet()) {
             ring(g2, e.getKey(), actionColour(e.getValue()), 3.2f, 2.5);
             // Small kind letter badge at the top-left of the hex, clear of
@@ -1188,22 +1191,34 @@ final class BoardPanel extends JPanel {
             }
             return;
         }
-        // Hover preview: path of the first action of the chosen category
-        // whose destination/step is the hovered highlighted hex.
-        if (hoverHex != null && controller.selectedCategory() != null
-                && controller.highlightKinds().containsKey(hoverHex)) {
-            for (GameController.Action a
-                    : controller.actionsInCategory(controller.selectedCategory())) {
-                if (a.path().isEmpty()) continue;
-                boolean matches = hoverHex.equals(a.boardHex())
-                        || hoverHex.equals(a.path().get(a.path().size() - 1))
-                        || hoverHex.equals(a.path().get(0));
-                if (!matches) continue;
-                Hex from = controller.selectedUnit() != null ? controller.selectedUnit().hex()
-                        : controller.selectedLeader() != null ? controller.selectedLeader().hex()
-                        : controller.selectedBaggage() != null ? controller.selectedBaggage().hex() : null;
-                if (from != null) drawPathLine(g2, from, a.path(), actionColour(a.kind()));
-                break;
+        // Hover preview: the path of the action for the hovered
+        // highlighted hex. Outside the skirmish two-step choice this is
+        // the canonical action for the hovered destination (the chosen
+        // category's, or the click flow's when no category is chosen) —
+        // matched on the destination only, never on a path step, so the
+        // line always belongs to the hex under the pointer.
+        if (hoverHex != null && controller.highlightKinds().containsKey(hoverHex)) {
+            Hex from = controller.selectedUnit() != null ? controller.selectedUnit().hex()
+                    : controller.selectedLeader() != null ? controller.selectedLeader().hex()
+                    : controller.selectedBaggage() != null ? controller.selectedBaggage().hex() : null;
+            if (from == null) return;
+            if (controller.selectedCategory() != null
+                    && controller.isSkirmishCategory(controller.selectedCategory())) {
+                for (GameController.Action a
+                        : controller.actionsInCategory(controller.selectedCategory())) {
+                    if (a.path().isEmpty()) continue;
+                    boolean matches = hoverHex.equals(a.boardHex())
+                            || hoverHex.equals(a.path().get(a.path().size() - 1))
+                            || hoverHex.equals(a.path().get(0));
+                    if (!matches) continue;
+                    drawPathLine(g2, from, a.path(), actionColour(a.kind()));
+                    break;
+                }
+                return;
+            }
+            GameController.Action a = controller.hoverAction(hoverHex);
+            if (a != null && !a.path().isEmpty()) {
+                drawPathLine(g2, from, a.path(), actionColour(a.kind()));
             }
         }
     }
